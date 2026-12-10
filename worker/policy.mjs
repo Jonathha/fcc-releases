@@ -242,18 +242,19 @@ async function readRepository(env,ref,base,fetcher,days=0) {
   const c=await github(env,"/commits/"+ref,fetcher);
   const commit=commitSha(c.sha);
   const treeSha=commitSha(c.commit?.tree?.sha);
+  let emptyBase=false;
   if(days){
     const cutoff=new Date(Date.now()-days*86400000).toISOString();
     const previous=await github(env,"/commits?sha="+commit+"&until="+encodeURIComponent(cutoff)+"&per_page=1",fetcher);
     assert(Array.isArray(previous),502,"O GitHub não retornou o histórico do período.");
-    assert(previous.length>0,422,"Não há um commit de base anterior ao período. Escolha um intervalo menor ou compare com um commit.");
-    base=commitSha(previous[0].sha);
+    emptyBase=previous.length===0;
+    base=emptyBase?null:commitSha(previous[0].sha);
   }
   const fetches=[github(env,"/git/trees/"+treeSha+"?recursive=1",fetcher)];
   if(base&&base!==commit)fetches.push(github(env,"/compare/"+base+"..."+commit,fetcher));
   const [tree,comp]=await Promise.all(fetches);
   return {commit,files:(tree.tree??[]).filter(x=>x.type==="blob").slice(0,3000)
       .map(({path})=>({path,eligible:path===PATH})),
-    changes:(comp?.files??[]).slice(0,300).map(x=>({path:x.filename,status:x.status})),
+    changes:emptyBase?(tree.tree??[]).filter(x=>x.type==="blob").slice(0,3000).map(({path})=>({path,status:"added"})):(comp?.files??[]).slice(0,300).map(x=>({path:x.filename,status:x.status})),
     truncated:Boolean(tree.truncated||(tree.tree?.length??0)>3000||(comp?.files?.length??0)>=300)};
 }

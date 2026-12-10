@@ -436,3 +436,17 @@ test("repository date filter compares the frozen commit with the commit before t
   await assert.rejects(repository({},new URLSearchParams({days:"2"}),fetcher),/Período inválido/);
   await assert.rejects(repository({},new URLSearchParams({days:"7",base:previous}),fetcher),/Escolha um período/);
 });
+
+
+test("repository date filter handles repositories created within the period",async()=>{
+  const {repository}=await import("./policy.mjs");
+  const fetcher=async(url)=>{
+    const u=new URL(url);
+    if(u.pathname.endsWith("/commits/main"))return Response.json({sha:SHA,commit:{tree:{sha:TREE}}});
+    if(u.pathname.endsWith("/commits"))return Response.json([]);
+    if(u.pathname.endsWith("/git/trees/"+TREE))return Response.json({tree:[{path:"updates/home.json",type:"blob"}]});
+    throw Error("Unexpected GitHub request");
+  };
+  const result=await repository({},new URLSearchParams({days:"30"}),fetcher);
+  assert.deepEqual(result.changes,[{path:"updates/home.json",status:"added"}]);
+});

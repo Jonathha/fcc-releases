@@ -13,7 +13,7 @@ const panels = [...document.querySelectorAll('.panel')];
 const navigation = [...document.querySelectorAll('[data-page]')];
 const releases = { rows: null, builds: [], error: null, nextBefore: null, nextBuildBefore: null, loading: false, totals: null };
 const pendingPublications = new Map();
-const repository = { commit: '', files: [], changes: [], truncated: false, requested: false, loading: false, id: 0, recentDays: 0, compared: false };
+const repository = { commit: '', files: [], changes: [], truncated: false, requested: false, loading: false, id: 0, recentDays: 0, compared: false, requestedRef: '' };
 let selectedCommit = '';
 let apkChoice = '';
 let filter = 'all';
@@ -241,7 +241,7 @@ function renderSelection() {
   const incompatible = [...selections].filter(path => !selectedEligibility.get(path)).length;
   $('#selection-count').textContent = count ? `${count} ${count === 1 ? 'arquivo selecionado' : 'arquivos selecionados'} · ${selectedCommit.slice(0, 12)}` : 'Nenhum arquivo selecionado';
   $('#selection-warning').hidden = !incompatible;
-  $('#selection-warning').textContent = incompatible ? `${incompatible} ${incompatible === 1 ? 'arquivo exige' : 'arquivos exigem'} outro APK. Não podem ser publicados como conteúdo remoto.` : '';
+  $('#selection-warning').textContent = incompatible ? `${incompatible} ${incompatible === 1 ? 'arquivo não pode' : 'arquivos não podem'} ser publicados como conteúdo remoto.` : '';
   $('#clear-selection').hidden = !count;
   $('#review-selection').setAttribute('aria-disabled', String(!count));
   for (const target of [$('#selected-files'), $('#draft-files')]) {
@@ -252,7 +252,7 @@ function renderSelection() {
     for (const path of selections) {
       const row = el('div', '', 'picked-file');
       const info = el('div', '', 'picked-info');
-      info.append(el('code', path), el('span', selectedEligibility.get(path) ? 'Conteúdo remoto' : 'Exige APK', 'muted'));
+      info.append(el('code', path), el('span', selectedEligibility.get(path) ? 'Conteúdo remoto' : 'Não compatível', 'muted'));
       const remove = makeButton('Remover', () => {
         if (actionInFlight) return;
         selections.delete(path);
@@ -331,7 +331,7 @@ function renderRepo() {
     });
     row.append(choose);
     const cells = el('span', '', 'meta-pair');
-    cells.append(el('span', file.eligible ? 'Remoto' : 'APK', file.eligible ? 'badge good' : 'badge neutral'));
+    cells.append(el('span', file.eligible ? 'Remoto' : 'Não remoto', file.eligible ? 'badge good' : 'badge neutral'));
     const delta = deltas.get(file.path);
     if (delta) cells.append(el('span', { added: 'Novo', modified: 'Alterado', renamed: 'Renomeado', removed: 'Removido' }[delta] || 'Alterado', 'badge neutral'));
     const slash = file.path.lastIndexOf('/');
@@ -362,7 +362,7 @@ function renderRepo() {
   syncSelectionRows();
 }
 
-async function loadRepo() {
+async function loadRepo(preserveCommit = false) {
   if (!authorized || repository.loading) return;
   const head = $('#repo-head').value.trim();
   const days = $('#repo-days').value;
@@ -385,13 +385,15 @@ async function loadRepo() {
   if (!repository.commit) table.replaceChildren();
   table.setAttribute('aria-busy', 'true');
   try {
-    const query = new URLSearchParams({ ref: head });
+    const ref = preserveCommit === true && repository.requestedRef === head && repository.commit ? repository.commit : head;
+    const query = new URLSearchParams({ ref });
     if (base) query.set('base', base);
     if (days !== '0') query.set('days', days);
     const data = await api(`/api/admin/repository?${query}`);
     if (req !== repository.id) return;
     if (!/^[a-f0-9]{40}$/i.test(data.commit) || !Array.isArray(data.files)) throw new Error('O GitHub não retornou um commit válido.');
     repository.commit = data.commit;
+    repository.requestedRef = head;
     repository.files = data.files.filter(file => file && typeof file.path === 'string');
     repository.changes = Array.isArray(data.changes) ? data.changes : [];
     repository.truncated = data.truncated === true;
@@ -438,7 +440,7 @@ $('#repo-more').addEventListener('click', () => {
 });
 $('#repo-days').addEventListener('change', () => {
   $('#repo-base').disabled = $('#repo-days').value !== '0';
-  loadRepo();
+  loadRepo(true);
 });
 for (const input of [$('#repo-head'), $('#repo-base')]) input.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.isComposing) {
@@ -524,7 +526,7 @@ function formPayload() {
     return { kind, commit: build.commit, paths: [], title, notes, mode: 'notice', minVersion, maxVersion, versionCode: build.versionCode };
   }
   if (!selections.size || !selectedCommit) throw new Error('Selecione os arquivos compatíveis na aba Arquivos.');
-  if ([...selections].some(path => !selectedEligibility.get(path))) throw new Error('Remova da seleção os arquivos marcados como APK. A revisão remota aceita somente os dados compatíveis.');
+  if ([...selections].some(path => !selectedEligibility.get(path))) throw new Error('Remova da seleção os arquivos marcados como não remotos. A revisão remota aceita somente os dados compatíveis.');
   return { kind, commit: selectedCommit, paths: [...selections], title, notes, mode: data.get('mode'), minVersion, maxVersion: chosenMax ?? 2147483647 };
 }
 
