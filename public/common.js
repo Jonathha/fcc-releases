@@ -31,7 +31,9 @@ export async function api(path, options = {}) {
   const body = await response.json();
   if (!response.ok) {
     const reason = typeof body?.error === 'string' && body.error.length <= 220 ? body.error : '';
-    throw new Error(reason || 'Não foi possível concluir a operação.');
+    const error = new Error(reason || 'Não foi possível concluir a operação.');
+    error.status = response.status;
+    throw error;
   }
   return body;
 }

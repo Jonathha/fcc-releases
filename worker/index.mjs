@@ -1,4 +1,5 @@
 import {admin} from "./auth.mjs";
+import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
 import {HttpError,apkInput,assert,base64url,boundedBody,contentInput,enc,getSnapshot,queryInt,repository,sameOrigin,verifySecret} from "./policy.mjs";
 import {adminList,publicList,publicUpdate,publishApk,publishContent,readFile,retract,saveBuiltApk} from "./store.mjs";
 
@@ -14,6 +15,7 @@ const json=(obj,status=200,extra={})=>new Response(JSON.stringify(obj),{status,h
 const missing=()=>new HttpError(404,"Caminho não encontrado.");
 const method=()=>new HttpError(405,"Método não permitido.");
 const adminPath=p=>p==="/admin"||p.startsWith("/admin/")||p==="/api/admin"||p.startsWith("/api/admin/");
+const publicLoginPath=p=>["/admin/login","/admin/login/","/admin/login/index.html"].includes(p);
 
 async function sign(data,env) {
   const configured=env.UPDATE_SIGNING_JWK;
@@ -34,8 +36,27 @@ export function makeHandler(fetcher=fetch) {
       const u=new URL(req.url), p=u.pathname, m=req.method;
       // Reject all encodings on privileged paths, including encoded separators.
       if(/^\/(api|admin)/.test(p)&&!/^\/[a-z0-9./_-]*$/.test(p))throw missing();
-      if(adminPath(p)){
-        const email=await admin(req,env,fetcher);
+      const localAuth=passwordMode(env);
+      if(p==="/api/auth/login" || p==="/api/auth/logout"){
+        if(!localAuth)throw missing();
+        if(m!=="POST")throw method();
+        sameOrigin(req);
+        if(p==="/api/auth/logout"){
+          return json({ok:true,loggedOut:true},200,{"Set-Cookie":await logout(req,env)});
+        }
+        await enforceLoginLimit(req,env);
+        const result=await login(env,await boundedBody(req,1500));
+        return json({ok:true,email:result.email},200,{"Set-Cookie":result.cookie});
+      }
+      if(adminPath(p)&&!(localAuth&&publicLoginPath(p))){
+        let email;
+        try{email=localAuth?await passwordAdmin(req,env):await admin(req,env,fetcher);}
+        catch(e){
+          if(localAuth&&e instanceof HttpError&&e.status===401&&!p.startsWith("/api/")&&(m==="GET"||m==="HEAD")){
+            return new Response(null,{status:302,headers:{...RESPONSE_HEADERS,"Location":"/admin/login/","Cache-Control":"no-store"}});
+          }
+          throw e;
+        }
         if(p==="/api/admin/session"){if(m!=="GET")throw method();return json({email});}
         if(p==="/api/admin/repository"){if(m!=="GET")throw method();return json(await repository(env,u.searchParams,fetcher));}
         if(p==="/api/admin/releases"){
@@ -94,7 +115,7 @@ export function makeHandler(fetcher=fetch) {
       if(adminPath(p))headers.set("Cache-Control","no-store");
       return new Response(result.body,{status:result.status,statusText:result.statusText,headers});
     }catch(e){
-      if(e instanceof HttpError)return json({error:e.message},e.status);
+      if(e instanceof HttpError)return json({error:e.message},e.status,e.status===429?{"Retry-After":"60"}:{});
       // No provider responses, credentials, SQL, or request details in errors/logs.
       return json({error:"Serviço temporariamente indisponível."},503);
     }

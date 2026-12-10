@@ -81,7 +81,7 @@ export async function retract(db,revision,actor) {
 export async function publicList(db) {
   const all=await db.prepare("SELECT * FROM releases WHERE removed_at IS NULL ORDER BY revision DESC LIMIT 50").all();
   return {releases:all.results.map(row=>({revision:row.revision,kind:row.kind,mode:row.mode,title:row.title,notes:row.notes,createdAt:row.created_at,
-    ...(row.kind==="apk"?{versionCode:row.apk_version,versionName:row.apk_name,url:row.apk_url}:{})}))};
+    ...(row.kind==="apk"?{versionCode:row.apk_version,versionName:row.apk_name}:{})}))};
 }
 
 export async function publicUpdate(db,version,clientRevision) {

@@ -9,7 +9,8 @@ const SHA="a".repeat(40), TREE="b".repeat(40), SIGNER="c".repeat(64);
 const ADMIN="owner@example.test", TEAM="https://fcc-test.cloudflareaccess.com", AUD="test-fcc-releases-admin", SITE="https://fcc-releases.example.test";
 const JSON_BYTES=enc.encode(JSON.stringify({schema:1,title:"Bem-vindo!",message:"Um aviso de teste.",tone:"info"}));
 const CI_TOKEN="test-token-for-isolated-deployment-only";
-const migration=readFileSync(new URL("../migrations/0001_releases.sql",import.meta.url),"utf8");
+const migration=["0001_releases.sql","0002_admin_sessions.sql","0003_admin_accounts.sql"].map(x=>
+  readFileSync(new URL("../migrations/"+x,import.meta.url),"utf8")).join("\n");
 const keys=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
 const access=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
 const accessJwk={...await crypto.subtle.exportKey("jwk",access.publicKey),kid:"test"};
@@ -150,6 +151,11 @@ test("only trusted signed APK metadata is registered; requires greater version a
   const update=await validatedManifest(await req("/api/v1/update?versionCode=132"));
   assert.equal(update.apk.versionCode,133);
   assert.equal(update.apk.versionName,"132");
+  assert.equal(update.apk.url,build.url);
+  const history=(await (await req("/api/v1/releases")).json()).releases;
+  assert.equal(history[0].versionCode,133);
+  assert.ok(!Object.hasOwn(history[0],"url"));
+  assert.equal((await (await req("/api/admin/releases",{auth:true})).json()).apkBuilds[0].url,build.url);
   assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=133"))).apk,null);
 });
 
@@ -199,4 +205,74 @@ test("GitHub App requests an expiring, read-only token scoped to Jonathha/free-c
   await assert.rejects(github(otherApp,"/commits/main",async()=>{calls++;return Response.json({id:987,account:{login:"OtherOwner"}});}),
     /Instalação do GitHub App não autorizada/);
   assert.equal(calls,1);
+});
+
+test("password login issues hardened cookies, rejects cross-origin, expires sessions, revokes on logout and rotation",async()=>{
+  const {req,env}=fixture();
+  const {derivePassword,ITERATIONS,COOKIE,SESSION_SECONDS}=await import("./password.mjs");
+  const password=base64url(crypto.getRandomValues(new Uint8Array(18)));
+  const verifier=async password=>{
+    const salt=crypto.getRandomValues(new Uint8Array(16));
+    return "pbkdf2-sha256:"+ITERATIONS+":"+base64url(salt)+":"+base64url(await derivePassword(password,salt));
+  };
+  const attempts=new Map();
+  env.ADMIN_AUTH_MODE="password";
+  const initialVerifier=await verifier(password);
+  env.LOGIN_RATE_LIMIT={limit:async({key})=>{
+    attempts.set(key,(attempts.get(key)??0)+1);return {success:attempts.get(key)<=5};
+  }};
+  const IP="20.1.2.3";
+  const post=(body,options={})=>req("/api/auth/login",{method:"POST",body,"CF-Connecting-IP":IP,...options});
+  const invalid={email:ADMIN,password:"incorrect"};
+  assert.equal((await req("/admin/")).status,302);
+  assert.equal((await req("/admin/")).headers.get("Location"),"/admin/login/");
+  assert.equal((await req("/admin/login/")).status,200);
+  assert.equal((await req("/api/admin/session",{auth:true})).status,401);
+  assert.equal((await post({email:ADMIN,password},{origin:"https://evil.test"})).status,403);
+  assert.equal((await post({email:ADMIN,password},{"Content-Type":"text/plain"})).status,415);
+  assert.equal((await post(invalid)).status,401);
+  assert.equal((await post({email:"other@example.test",password})).status,401);
+  assert.equal((await post(invalid)).status,401);
+  assert.equal((await post(invalid)).status,401);
+  assert.equal((await post({email:ADMIN,password})).status,429);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM admin_sessions").first()).n,0);
+  assert.equal((await post({email:ADMIN,password},{"CF-Connecting-IP":"20.2.2.2"})).status,401);
+  await env.DB.batch([env.DB.prepare("INSERT INTO admin_accounts(email,password_verifier,enabled) VALUES(?,?,0)").bind(ADMIN,initialVerifier)]);
+  assert.equal((await post({email:ADMIN,password},{"CF-Connecting-IP":"20.2.2.2"})).status,401);
+  await env.DB.batch([env.DB.prepare("UPDATE admin_accounts SET enabled=1 WHERE email=?").bind(ADMIN)]);
+  const success=await post({email:ADMIN,password},{"CF-Connecting-IP":"20.2.2.2"});
+  assert.equal(success.status,200);
+  assert.deepEqual(await success.json(),{ok:true,email:ADMIN});
+  const cookie=success.headers.get("Set-Cookie");
+  assert.match(cookie,new RegExp("^"+COOKIE+"=[A-Za-z0-9_-]{43}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+SESSION_SECONDS+"$"));
+  const raw=cookie.split(";")[0];
+  const rawToken=raw.slice(COOKIE.length+1);
+  const db=await env.DB.prepare("SELECT * FROM admin_sessions").first();
+  assert.equal(db.token_hash,await digest(enc.encode(rawToken)));
+  assert.equal(db.expires_at-db.created_at,SESSION_SECONDS);
+  assert.ok(!Object.values(db).includes(rawToken));
+  assert.deepEqual(await (await req("/api/admin/session",{Cookie:raw})).json(),{email:ADMIN});
+  assert.equal((await req("/api/admin/session",{Cookie:raw+"; "+raw})).status,401);
+  assert.equal((await req("/api/auth/logout",{method:"POST",Cookie:raw,origin:"https://evil.test"})).status,403);
+  assert.equal((await req("/api/admin/session",{Cookie:raw})).status,200);
+  const logout=await req("/api/auth/logout",{method:"POST",Cookie:raw});
+  assert.equal(logout.status,200);
+  assert.match(logout.headers.get("Set-Cookie"),/Max-Age=0$/);
+  assert.equal((await req("/api/admin/session",{Cookie:raw})).status,401);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM admin_sessions").first()).n,0);
+  const success2=await post({email:ADMIN,password},{"CF-Connecting-IP":"20.2.2.2"});
+  const raw2=success2.headers.get("Set-Cookie").split(";")[0];
+  await env.DB.batch([env.DB.prepare("UPDATE admin_sessions SET created_at=1, expires_at=2")]);
+  assert.equal((await req("/api/admin/session",{Cookie:raw2})).status,401);
+  const success3=await post({email:ADMIN,password},{"CF-Connecting-IP":"20.2.2.2"});
+  const raw3=success3.headers.get("Set-Cookie").split(";")[0];
+  assert.equal((await req("/api/admin/session",{Cookie:raw3})).status,200);
+  await env.DB.batch([env.DB.prepare("UPDATE admin_accounts SET enabled=0 WHERE email=?").bind(ADMIN)]);
+  assert.equal((await req("/api/admin/session",{Cookie:raw3})).status,401);
+  await env.DB.batch([env.DB.prepare("UPDATE admin_accounts SET enabled=1,password_verifier=? WHERE email=?")
+    .bind(await verifier(base64url(crypto.getRandomValues(new Uint8Array(18)))),ADMIN)]);
+  assert.equal((await req("/api/admin/session",{Cookie:raw3})).status,401);
+  delete env.LOGIN_RATE_LIMIT;
+  assert.equal((await post({email:ADMIN,password})).status,503);
+  assert.equal((await req("/api/admin/session",{auth:true})).status,503);
 });

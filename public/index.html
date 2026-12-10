@@ -9,29 +9,47 @@
 <link rel="stylesheet" href="/styles.css">
 <script type="module" src="/releases.js"></script>
 </head>
-<body>
+<body class="catalog">
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
 <header class="public-bar"><div class="site-width bar-content">
   <a class="brand" href="/" aria-label="FCC Releases, início"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m6 7 5 5-5 5m8 0h4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>FCC <b>Releases</b></span></a>
-  <a class="quiet-link" href="/admin/">Painel</a>
+  <nav class="catalog-nav" aria-label="Navegação principal"><a class="quiet-link" href="#historico">Histórico</a><a class="quiet-link" href="#como-atualizar">Como atualizar</a><a class="quiet-link panel-link" href="/admin/">Painel</a></nav>
 </div></header>
 <main class="site-width public-main" id="conteudo">
-  <section class="hero" aria-labelledby="title">
+  <section class="hero catalog-hero" aria-labelledby="title">
     <div class="hero-copy">
-      <p class="eyebrow"><span class="accent-line"></span> Canal oficial · Android</p>
-      <h1 id="title">Free Claude Code</h1>
-      <p class="lede">Baixe a versão oficial e confira o que mudou no app.</p>
-      <div id="featured" class="featured" aria-busy="true"><p class="muted">Consultando a versão mais recente…</p></div>
+      <p class="eyebrow"><span class="accent-line"></span> Distribuição oficial · Android</p>
+      <h1 id="title">Free Claude <span>Code</span></h1>
+      <p class="lede">Acompanhe as versões e veja o que mudou. As atualizações são recebidas pelo próprio app.</p>
+      <a class="hero-link" href="#como-atualizar">Como atualizar no app</a>
     </div>
-    <div class="hero-art" aria-hidden="true">
-      <svg viewBox="0 0 340 224" fill="none"><defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0v24" fill="none" stroke="#b8ccd2" stroke-width="1"/></pattern></defs><rect x="1" y="1" width="338" height="222" rx="22" fill="#dbe9e7"/><rect x="1" y="1" width="338" height="222" rx="22" fill="url(#grid)"/><rect x="100" y="43" width="157" height="155" rx="21" fill="#a6c9c2"/><rect x="82" y="28" width="157" height="155" rx="21" fill="#143a42" stroke="#183b42" stroke-width="2"/><rect x="94" y="40" width="133" height="131" rx="13" stroke="#466469"/><path d="M145 86V64h32v22m-16-11v48m-17-17 17 17 17-17m-39 34h44" stroke="#bcf3d5" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M43 85v18m-9-9h18m239 56v18m-9-9h18" stroke="#497470" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <div class="release-ticket" aria-labelledby="featured-title">
+      <div class="ticket-icon" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 10 11-5 11 5v12l-11 5-11-5V10Zm0 0 11 5 11-5m-11 5v12M11 7.5l11 5v3"/></svg>
+      </div>
+      <p class="eyebrow" id="featured-title">Canal oficial · Android</p>
+      <div id="featured" aria-busy="true" aria-live="polite"><p class="ticket-title">Última versão</p><p class="muted">O status é exibido assim que a versão mais recente é consultada.</p></div>
     </div>
   </section>
-  <section class="public-history" aria-labelledby="history-title">
-    <div class="section-heading"><div><p class="eyebrow">Notas de versão</p><h2 id="history-title">Histórico de atualizações</h2></div></div>
-    <div id="public-releases" class="history-list" aria-live="polite" aria-busy="true"><p class="muted">Carregando histórico…</p></div>
+
+  <section class="public-history catalog-history" id="historico" aria-labelledby="history-title">
+    <div class="section-heading"><div><p class="eyebrow">Notas de versão</p><h2 id="history-title">O que mudou</h2><p class="lede">Veja as melhorias em cada APK e revisão remota.</p></div></div>
+    <div id="history-filters" class="segmented catalog-filters" aria-label="Filtrar o histórico" hidden>
+      <button type="button" aria-pressed="true" data-kind="all">Todas</button><button type="button" aria-pressed="false" data-kind="apk">APKs</button><button type="button" aria-pressed="false" data-kind="content">Revisões remotas</button>
+    </div>
+    <div id="public-releases" class="history-list" aria-live="polite" aria-busy="true"><p class="empty catalog-empty">O histórico é exibido assim que as versões publicadas são consultadas.</p></div>
+    <noscript><p class="feedback error">Ative o JavaScript para consultar o histórico de versões.</p></noscript>
+  </section>
+
+  <section class="install-guide" id="como-atualizar" aria-labelledby="install-title">
+    <div><p class="eyebrow">Dentro do app</p><h2 id="install-title">Como as atualizações chegam</h2><p class="lede">O site reúne as notas. Abra o Free Claude Code para receber as versões compatíveis.</p></div>
+    <ul class="install-steps" role="list">
+      <li><h3>Consulta ao abrir</h3><p>O app verifica em segundo plano se existe uma atualização disponível para a sua versão.</p></li>
+      <li><h3>Revisão de conteúdo</h3><p>Uma revisão silenciosa baixa em segundo plano e entra na próxima abertura, sem reinstalar o app.</p></li>
+      <li><h3>Nova compilação Android</h3><p>Quando a mudança precisa de um APK, o app mostra as melhorias e inicia o download. O Android cuida da instalação.</p></li>
+    </ul>
   </section>
 </main>
-<footer class="public-footer"><div class="site-width bar-content"><span>Free Claude Code</span><span>Distribuição oficial do projeto</span></div></footer>
+<footer class="public-footer"><div class="site-width bar-content"><span>Free Claude Code</span><a class="quiet-link" href="https://github.com/Jonathha/free-claude-code" rel="noopener noreferrer">Código no GitHub</a></div></footer>
 </body>
 </html>

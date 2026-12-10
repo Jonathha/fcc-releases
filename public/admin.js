@@ -1,4 +1,4 @@
-import { api, el, stamp, updateBadge } from '/common.js';
+import { api, el, stamp, updateBadge, verifiedDownload } from '/common.js';
 
 const $ = (selector) => document.querySelector(selector);
 const form = $('#draft-form');
@@ -18,6 +18,13 @@ let authorized = false;
 let actionInFlight = false;
 let releaseRequest = 0;
 let activePage = '';
+
+function returnIfSignedOut(error) {
+  if (error?.status !== 401) return false;
+  authorized = false;
+  window.location.replace('/admin/login/');
+  return true;
+}
 
 function feedback(message, error = false) {
   notice.textContent = message;
@@ -80,10 +87,12 @@ function makeUpdate(row, withActions) {
     ? `Versões ${row.minVersion} a ${row.maxVersion}` : `A partir da versão ${row.minVersion}`;
   const info = el('details', '', 'row-notes');
   const summary = el('summary', 'Ver detalhes');
+  const source = row.kind === 'apk' ? verifiedDownload(releases.builds.find(build => build.versionCode === row.versionCode)?.url) : null;
   const details = el('p', [
     versions,
     row.commit ? `Commit ${row.commit.slice(0, 12)}` : '',
     ...(row.files || []).map(({ path }) => path),
+    source ? `Origem do APK: ${source}` : '',
     row.notes,
   ].filter(Boolean).join('\n'));
   info.append(summary, details);
@@ -143,7 +152,7 @@ async function loadReleases() {
     releases.rows = data.releases.sort((a, b) => b.revision - a.revision);
     releases.builds = data.apkBuilds.sort((a, b) => b.versionCode - a.versionCode);
   } catch (error) {
-    if (req !== releaseRequest) return;
+    if (req !== releaseRequest || returnIfSignedOut(error)) return;
     releases.error = error.message;
   } finally {
     if (req === releaseRequest) renderReleaseState();
@@ -272,7 +281,7 @@ async function loadRepo() {
       : changes ? ` · ${changes} ${changes === 1 ? 'arquivo diferente' : 'arquivos diferentes'} da base.` : ' · Sem alterações de arquivos em relação à base.';
     overview.textContent = current + (base ? changeText : ' · Ainda não há uma revisão base para comparar.');
   } catch (error) {
-    if (req !== repository.id) return;
+    if (req !== repository.id || returnIfSignedOut(error)) return;
     repository.commit = '';
     status.textContent = error.message;
     overview.textContent = error.message;
@@ -336,7 +345,7 @@ async function askRemove(row) {
     feedback('Atualização retirada do ar.');
     await loadReleases();
   } catch (error) {
-    feedback(error.message, true);
+    if (!returnIfSignedOut(error)) feedback(error.message, true);
   } finally {
     actionInFlight = false;
   }
@@ -405,11 +414,31 @@ form.addEventListener('submit', async (event) => {
     location.hash = 'atualizacoes';
     await loadReleases();
   } catch (error) {
-    draftError(error.message);
+    if (!returnIfSignedOut(error)) draftError(error.message);
   } finally {
     submit.disabled = false;
     submit.textContent = 'Revisar publicação';
     actionInFlight = false;
+  }
+});
+
+$('#signout').addEventListener('click', async () => {
+  const button = $('#signout');
+  if (!authorized || actionInFlight) return;
+  actionInFlight = true;
+  button.disabled = true;
+  button.textContent = 'Saindo…';
+  try {
+    const result = await api('/api/auth/logout', {method:'POST'});
+    if (result?.ok !== true) throw new Error('Não foi possível confirmar a saída.');
+    authorized = false;
+    window.location.replace('/admin/login/');
+  } catch (error) {
+    if (!returnIfSignedOut(error)) feedback(error.message, true);
+  } finally {
+    actionInFlight = false;
+    button.disabled = !authorized;
+    button.textContent = 'Sair do painel';
   }
 });
 
@@ -424,6 +453,7 @@ async function init() {
     if (typeof user.email !== 'string' || !user.email.includes('@')) throw new Error('Seu acesso ao painel não foi confirmado.');
     authorized = true;
     $('#session').textContent = user.email;
+    $('#signout').disabled = false;
     submit.disabled = false;
     $('#reload-repo').disabled = false;
     await loadReleases();
@@ -431,6 +461,7 @@ async function init() {
     if (history && !$('#repo-base').value && !repository.requested) $('#repo-base').value = history.commit;
     if (!repository.requested) loadRepo();
   } catch (error) {
+    if (returnIfSignedOut(error)) return;
     releases.error = error.message;
     feedback(error.message, true);
     renderReleaseState();

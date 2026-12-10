@@ -1,16 +1,13 @@
-import { api, el, stamp, updateBadge, verifiedDownload } from '/common.js';
+import { api, el, stamp, updateBadge } from '/common.js';
 
 const featured = document.querySelector('#featured');
 const history = document.querySelector('#public-releases');
-
-function download(url, primary = false) {
-  const anchor = el('a', 'Baixar APK', primary ? 'button primary' : 'button secondary');
-  anchor.href = url;
-  return anchor;
-}
+const filters = document.querySelector('#history-filters');
+let records = [];
+let kind = 'all';
 
 function releaseEntry(release) {
-  const row = el('article', '', 'history-row');
+  const row = el('article', '', 'history-row catalog-entry');
   const details = el('div');
   const meta = el('div', '', 'history-meta');
   meta.append(el('span', updateBadge(release), 'badge neutral'));
@@ -20,10 +17,22 @@ function releaseEntry(release) {
   details.append(meta, el('h3', release.title));
   if (release.notes) details.append(el('p', release.notes, 'history-note'));
   row.append(details);
-  const url = release.kind === 'apk' ? verifiedDownload(release.url) : null;
-  if (url) row.append(download(url));
   return row;
 }
+
+function renderHistory() {
+  const rows = kind === 'all' ? records : records.filter(release => release.kind === kind);
+  history.replaceChildren(...rows.map(releaseEntry));
+  if (!rows.length) history.append(el('p', records.length ? 'Nenhuma publicação neste filtro.' : 'Nenhuma atualização publicada ainda.', 'empty catalog-empty'));
+}
+
+filters.addEventListener('click', event => {
+  const selected = event.target.closest('button[data-kind]');
+  if (!selected) return;
+  kind = selected.dataset.kind;
+  for (const button of filters.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button === selected));
+  renderHistory();
+});
 
 async function render() {
   featured.setAttribute('aria-busy', 'true');
@@ -31,20 +40,23 @@ async function render() {
   try {
     const data = await api('/api/v1/releases');
     if (!Array.isArray(data.releases)) throw new Error('Histórico indisponível.');
-    const updates = data.releases.filter(row => row && typeof row.title === 'string');
-    const apk = updates.filter(row => row.kind === 'apk' && verifiedDownload(row.url))
+    records = data.releases.filter(row => row && typeof row.title === 'string' && ['apk', 'content'].includes(row.kind));
+    const apk = records.filter(row => row.kind === 'apk' && Number.isInteger(row.versionCode))
       .sort((a, b) => b.versionCode - a.versionCode)[0];
     featured.replaceChildren();
     if (apk) {
-      featured.append(download(verifiedDownload(apk.url), true));
-      if (apk.versionName) featured.append(el('span', `Versão ${apk.versionName}`, 'muted'));
+      featured.append(el('p', apk.versionName ? `Versão ${apk.versionName}` : apk.title, 'ticket-title'));
+      const date = stamp(apk.createdAt);
+      if (date) featured.append(el('p', `Publicada em ${date}`, 'muted'));
+      featured.append(el('span', 'Atualização pelo app', 'badge good'));
     } else {
-      featured.append(el('p', 'Nenhum APK publicado por enquanto.', 'muted'));
+      featured.append(el('p', 'Aguardando primeira versão', 'ticket-title'), el('p', 'Quando uma versão for publicada, ela aparece no histórico e chega pelo app.', 'muted'));
     }
-    history.replaceChildren(...updates.map(releaseEntry));
-    if (!updates.length) history.append(el('p', 'As atualizações publicadas aparecem aqui.', 'empty'));
+    filters.hidden = !records.length;
+    renderHistory();
   } catch {
-    featured.replaceChildren(el('p', 'Download indisponível no momento.', 'muted'));
+    filters.hidden = true;
+    featured.replaceChildren(el('p', 'Status indisponível', 'ticket-title'), el('p', 'Tente consultar as versões de novo.', 'muted'));
     const retry = el('button', 'Tentar de novo', 'button secondary');
     retry.addEventListener('click', () => {
       retry.disabled = true;

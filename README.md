@@ -8,20 +8,40 @@ fica no GitHub Releases. Nada é publicado apenas por fazer push no app.
 
 - **D1:** binding `DB` para `fcc-releases`. Aplique a migração antes de abrir
   o painel (`wrangler d1 migrations apply fcc-releases --remote`).
-- **Cloudflare Access:** na mesma aplicação Access, proteja as rotas
-  `/admin`, `/admin/*`, `/api/admin` e `/api/admin/*`; mantenha `/` e
-  `/api/v1/*` públicos. Use um método de login que você controle (por exemplo,
-  código de uso único enviado ao endereço autorizado) e uma política de
-  permissão apenas para a conta de administração. Não proteja o Worker inteiro
-  se o domínio também for servir o catálogo. Não há cadastro público ou senha
-  gravada no D1.
-- **Variáveis do Worker:** `ACCESS_TEAM_ORIGIN` (origem
+- **Login do painel por senha:** defina no Worker as variáveis
+  `ADMIN_AUTH_MODE=password` e `ADMIN_EMAIL` (e-mail canônico em minúsculas).
+  Aplique as migrações `0002_admin_sessions.sql` e `0003_admin_accounts.sql`.
+  Cadastre a única conta no D1 em `admin_accounts`, usando uma inserção com
+  parâmetros `email` e `password_verifier` e `enabled=1`. O verificador é
+  derivado da senha com salt aleatório; a senha em si nunca é guardada no D1.
+  Não coloque senha ou verificador no repo, nos logs ou no chat. Abra
+  `/admin/login/` após provisionar a conta. Não há cadastro público.
+  O binding `LOGIN_RATE_LIMIT` (já declarado em `wrangler.toml`, Wrangler
+  4.36+) reduz tentativas a 5 por minuto por IP e por local Cloudflare; este
+  limite é aproximado. Não há bloqueio global de conta nem escrita de
+  tentativas falhadas no D1. Conta inexistente, inativa ou sem verificador válido é recusada.
+- **Gerar e trocar a senha:** em diretório privado fora de qualquer repositório,
+  execute `node worker/generate-admin.mjs generate /CAMINHO/privado/password /CAMINHO/privado/verifier`.
+  A senha tem 144 bits aleatórios; os dois arquivos são de acesso restrito
+  e nenhum valor vai para o terminal. Guarde a senha em um gerenciador de
+  senhas e use o conteúdo de `verifier` no registro do D1. Depois, apague
+  as cópias temporárias quando a guarda segura for confirmada. Para que o
+  dono escolha a própria credencial, ele pode gerar no seu gerenciador uma
+  senha aleatória de 24 caracteres ou mais em base64url e usar a opção
+  `existing` com o arquivo privado correspondente. Trocar o verificador
+  invalida as sessões antigas. Cada sessão dura até 8h e o D1 guarda apenas o
+  hash do token; a ação **Sair** revoga a sessão atual.
+- **Cloudflare Access opcional:** sem modo por senha,
+  o Worker pode usar Access, sem senha própria. Proteja na mesma aplicação
+  Access as rotas `/admin`, `/admin/*`, `/api/admin` e `/api/admin/*`; mantenha
+  `/` e `/api/v1/*` públicos. Configure `ACCESS_TEAM_ORIGIN` (origem
   `https://<equipe>.cloudflareaccess.com`, sem barra final), `ACCESS_AUD`
-  (audiência da aplicação), `ADMIN_EMAIL` (e-mail permitido), `APK_CERT_SHA256`
-  (64 dígitos hex minúsculos da impressão digital do certificado, sem espaços
-  nem dois pontos, da chave oficial de APK). O Worker não acredita em cabeçalhos
-  de e-mail e verifica assinatura, emissor, audiência, expiração e e-mail do
-  JWT do Access. Sem configuração, as rotas administrativas falham fechadas.
+  (audiência da aplicação) e `ADMIN_EMAIL` (e-mail permitido). O Worker
+  não acredita em cabeçalhos de e-mail: verifica assinatura, emissor,
+  audiência, expiração e e-mail. Sem configuração, o acesso falha fechado.
+- **Certificado do APK:** `APK_CERT_SHA256` (64 dígitos hex minúsculos da
+  impressão digital do certificado, sem espaços nem dois pontos, da chave
+  oficial de APK).
 - **Secrets do Worker:** `UPDATE_SIGNING_JWK` (JWK **privado** ECDSA P-256
   exclusivo para manifestos; embuta no APK só a chave pública correspondente).
   `APK_PUBLISHER_TOKEN` (token aleatório exclusivo da Action de APK, 32
@@ -56,7 +76,7 @@ dados estruturados com formato
 `tone` é opcional: `neutral`, `info` ou `success`. Nenhum Kotlin, DEX, HTML,
 JavaScript ou biblioteca remota é executado. O D1 captura os bytes originais
 validados, o tamanho e o SHA-256. A remoção é lógica, com trilha de auditoria;
-o arquivo retirado passa a responder 404 pela API. O catálogo não lista retirados.
+o arquivo retirado passa a responder 404 pela API. O catálogo não lista retirados nem traz o link do APK; o app o recebe somente no manifesto assinado.
 Retirar um anúncio não apaga um APK do GitHub Releases nem desinstala o APK de
 um usuário.
 
@@ -73,5 +93,5 @@ compatível segura para aquele cliente.
 ## Teste
 
 `npm test` (Node 22.13+ com `node:sqlite`). Executa migração e consultas SQL em
-SQLite real com um adaptador D1 local, JWTs de teste assinados e GitHub simulado.
+SQLite real com um adaptador D1 local, JWTs de teste assinados, GitHub e rate limiter simulados, PBKDF2 e sessões reais no SQLite.
 Não é teste de deploy, Cloudflare Access real ou instalação Android.

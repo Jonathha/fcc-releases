@@ -1,6 +1,7 @@
 name = "fcc-releases"
 main = "worker/index.mjs"
 compatibility_date = "2026-12-01"
+keep_vars = true
 
 [assets]
 directory = "./public"
@@ -12,3 +13,11 @@ binding = "DB"
 database_name = "fcc-releases"
 database_id = "8f557322-8b94-4f46-a70e-0f1a3fb51909"
 migrations_dir = "migrations"
+
+[[ratelimits]]
+name = "LOGIN_RATE_LIMIT"
+namespace_id = "384510793"
+
+  [ratelimits.simple]
+  limit = 5
+  period = 60

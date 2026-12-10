@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="robots" content="noindex, nofollow">
+<title>Entrar no painel · FCC Releases</title>
+<link rel="stylesheet" href="/styles.css">
+<script type="module" src="/login.js"></script>
+</head>
+<body>
+<a class="skip" href="#conteudo">Pular para o conteúdo</a>
+<header class="public-bar"><div class="site-width bar-content">
+  <a class="brand" href="/" aria-label="FCC Releases, início"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m6 7 5 5-5 5m8 0h4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>FCC <b>Releases</b></span></a>
+  <a class="quiet-link" href="/">Site público</a>
+</div></header>
+<main id="conteudo" class="login-main">
+  <section class="card stack login-card" aria-labelledby="login-title">
+    <div>
+      <p class="eyebrow"><span class="accent-line"></span> Área administrativa</p>
+      <h1 id="login-title">Entrar no painel</h1>
+      <p class="lede">Gerencie as atualizações do Free Claude Code.</p>
+    </div>
+    <form id="login-form" method="post" action="/api/auth/login" class="stack">
+      <label for="login-email">E-mail<input id="login-email" name="email" type="email" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" inputmode="email"></label>
+      <div class="stack password-group">
+        <label for="login-password">Senha<input id="login-password" name="password" type="password" required maxlength="200" autocomplete="current-password"></label>
+        <label class="toggle-visibility"><input type="checkbox" id="show-password"> Mostrar senha</label>
+      </div>
+      <p id="login-error" class="feedback error inline" role="alert" hidden></p>
+      <button type="submit" class="button primary" id="login-submit">Entrar</button>
+      <p id="login-status" class="hint muted" role="status" hidden></p>
+    </form>
+  </section>
+</main>
+</body>
+</html>
