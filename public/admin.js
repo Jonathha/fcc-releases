@@ -9,7 +9,7 @@ const submit = $('#save-draft');
 const selections = new Set();
 const panels = [...document.querySelectorAll('.panel')];
 const navigation = [...document.querySelectorAll('[data-page]')];
-const releases = { rows: null, builds: [], error: null, nextBefore: null, nextBuildBefore: null, loading: false };
+const releases = { rows: null, builds: [], error: null, nextBefore: null, nextBuildBefore: null, loading: false, totals: null };
 const pendingPublications = new Map();
 const repository = { commit: '', files: [], changes: [], truncated: false, requested: false, loading: false, id: 0 };
 let selectedCommit = '';
@@ -75,6 +75,7 @@ function makeButton(label, handler, classes = 'secondary') {
 
 function makeUpdate(row, withActions) {
   const entry = el('article', '', 'update-row');
+  entry.dataset.revision = String(row.revision);
   const description = el('div');
   const meta = el('div', '', 'history-meta');
   meta.append(
@@ -115,18 +116,24 @@ function renderReleaseList(target, rows, withActions) {
   } else if (!rows.length) {
     target.replaceChildren(el('p', 'Nenhuma atualização neste filtro.', 'empty'));
   } else {
-    target.replaceChildren(...rows.map(row => makeUpdate(row, withActions)));
+    const expanded = new Set([...target.querySelectorAll('.update-row:has(details[open])')].map(row => row.dataset.revision));
+    const entries = rows.map(row => {
+      const entry = makeUpdate(row, withActions);
+      if (expanded.has(String(row.revision))) entry.querySelector('details').open = true;
+      return entry;
+    });
+    target.replaceChildren(...entries);
   }
   target.setAttribute('aria-busy', String(!rows && !releases.error));
 }
 
 function renderReleaseState() {
   const rows = releases.rows;
-  const live = rows?.filter(row => !row.removedAt);
+  const totals = releases.totals;
   const values = [
-    ['Em circulação na lista', live?.length],
-    ['Revisões remotas na lista', live?.filter(row => row.kind === 'content').length],
-    ['Retiradas na lista', rows?.filter(row => row.removedAt).length],
+    ['Em circulação', totals?.live],
+    ['Revisões remotas', totals?.content],
+    ['Retiradas', totals?.removed],
   ];
   const metrics = $('#metrics');
   metrics.setAttribute('aria-busy', String(!rows && !releases.error));
@@ -138,11 +145,20 @@ function renderReleaseState() {
   renderReleaseList($('#recent-list'), rows?.slice(0, 4), false);
   renderReleaseList($('#all-list'), rows?.filter(row => filter === 'all'
     || (filter === 'removed' ? row.removedAt : !row.removedAt)), true);
-  const more = $('#more-releases');
-  more.hidden = !releases.nextBefore || !!releases.error;
-  more.disabled = releases.loading;
-  more.textContent = releases.loading ? 'Consultando…' : 'Carregar atualizações anteriores';
   updateBuildChooser();
+  renderPageControls();
+}
+
+function renderPageControls() {
+  for (const [selector, cursor, label] of [
+    ['#more-releases', releases.nextBefore, 'Carregar atualizações anteriores'],
+    ['#more-builds', releases.nextBuildBefore, 'Carregar compilações anteriores'],
+  ]) {
+    const button = $(selector);
+    button.hidden = !cursor || !!releases.error;
+    button.disabled = releases.loading;
+    button.textContent = releases.loading ? 'Consultando…' : label;
+  }
 }
 
 async function loadReleases(page = '') {
@@ -152,12 +168,14 @@ async function loadReleases(page = '') {
   const req = ++releaseRequest;
   releases.error = null;
   releases.loading = true;
-  renderReleaseState();
+  if (page) renderPageControls();
+  else renderReleaseState();
   try {
     const query = page ? '?' + new URLSearchParams({ [page === 'releases' ? 'before' : 'buildBefore']: String(cursor) }) : '';
     const data = await api('/api/admin/releases' + query);
     if (req !== releaseRequest) return;
     if (!Array.isArray(data.releases) || !Array.isArray(data.apkBuilds)) throw new Error('A lista de atualizações retornou dados inválidos.');
+    releases.totals = data.totals ?? null;
     if (page !== 'builds') {
       releases.rows = [...new Map([...(page ? releases.rows || [] : []), ...data.releases].map(row => [row.revision, row])).values()].sort((a, b) => b.revision - a.revision);
       releases.nextBefore = data.nextBefore ?? null;
@@ -202,10 +220,6 @@ function updateBuildChooser() {
   empty.value = '';
   select.replaceChildren(empty, ...options);
   if (options.some(option => option.value === current)) select.value = current;
-  const more = $('#more-builds');
-  more.hidden = !releases.nextBuildBefore || !!releases.error;
-  more.disabled = releases.loading;
-  more.textContent = releases.loading ? 'Consultando…' : 'Carregar compilações anteriores';
   $('#build-status').textContent = versionsNote(options.length);
 }
 
@@ -264,6 +278,12 @@ function renderRepo() {
     rows.push(row);
   }
   if (!rows.length) rows.push(el('p', 'Nenhum arquivo encontrado.', 'empty'));
+  if (!needle && !repository.files.some(file => file.eligible)) {
+    const message = repository.truncated
+      ? 'Nenhum arquivo compatível foi encontrado na parte consultada deste commit.'
+      : 'Este commit ainda não contém updates/home.json, o arquivo compatível com a revisão remota.';
+    rows.unshift(el('p', message, 'empty repo-hint'));
+  }
   if (visible.length < sorted.length || repository.truncated) {
     rows.push(el('p', 'Lista parcial. Digite o caminho para filtrar os arquivos carregados.', 'empty'));
   }

@@ -270,6 +270,7 @@ dialog::backdrop{background:#1b383a80}
 .catalog-history>.more-button{margin-top:1rem}
 #repo-list{scrollbar-width:thin;scrollbar-color:#a9c3bd transparent}
 #repo-list[aria-busy=true]{min-height:5rem}
+#repo-list>.repo-hint{background:var(--tint);border-bottom:1px solid var(--line);color:var(--primary-strong);font-size:.9rem;overflow-wrap:anywhere}
 .file-row .meta-pair{min-width:0;max-width:45%}
 .update-row{gap:1rem}
 .row-notes summary{min-height:36px;display:list-item}

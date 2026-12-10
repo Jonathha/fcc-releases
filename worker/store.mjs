@@ -12,9 +12,10 @@ const apkRow = x => ({versionCode:x.apk_version??x.version_code,versionName:x.ap
 
 export async function adminList(db,before=null,buildBefore=null) {
   assert(db,503,"Banco ainda não configurado.");
-  const [all, builds] = await Promise.all([
+  const [all, builds, totals] = await Promise.all([
     db.prepare("SELECT * FROM releases WHERE (? IS NULL OR revision < ?) ORDER BY revision DESC LIMIT 81").bind(before,before).all(),
     db.prepare("SELECT b.*, EXISTS(SELECT 1 FROM releases r WHERE r.kind='apk' AND r.apk_version=b.version_code AND r.removed_at IS NULL) AS published FROM built_apks b WHERE (? IS NULL OR b.version_code < ?) ORDER BY b.version_code DESC LIMIT 51").bind(buildBefore,buildBefore).all(),
+    db.prepare("SELECT count(CASE WHEN removed_at IS NULL THEN 1 END) AS live, count(CASE WHEN kind='content' AND removed_at IS NULL THEN 1 END) AS content, count(CASE WHEN removed_at IS NOT NULL THEN 1 END) AS removed FROM releases").first(),
   ]);
   const releases=[];
   // One bounded query avoids one D1 subrequest per release.
@@ -22,7 +23,7 @@ export async function adminList(db,before=null,buildBefore=null) {
   for(const row of all.results.slice(0,80)){
     releases.push({...releaseRow(row),apkUrl:row.apk_url??null,files:snapshotRows.results.filter(x=>x.revision===row.revision).map(({path,sha256,size})=>({path,sha256,size}))});
   }
-  return {releases,apkBuilds:builds.results.slice(0,50).map(row=>({...apkRow(row),published:Boolean(row.published)})),
+  return {releases,totals,apkBuilds:builds.results.slice(0,50).map(row=>({...apkRow(row),published:Boolean(row.published)})),
     nextBefore:all.results.length>80?releases.at(-1).revision:null,
     nextBuildBefore:builds.results.length>50?builds.results[49].version_code:null};
 }
@@ -47,7 +48,7 @@ export async function publishContent(db,data,snapshot,actor,k=crypto.randomUUID(
   const statements=[
     db.prepare("INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha) VALUES (?,'content',?,?,?,?,?,?) ON CONFLICT(publish_key) DO NOTHING RETURNING revision")
       .bind(k,data.mode,data.title,data.notes,data.minVersion,data.maxVersion,data.commit),
-    db.prepare("INSERT OR IGNORE INTO release_files(revision,path,contents,size,sha256) SELECT revision,?,?,?,? FROM releases WHERE publish_key=?")
+    db.prepare("INSERT INTO release_files(revision,path,contents,size,sha256) SELECT revision,?,?,?,? FROM releases WHERE publish_key=? ON CONFLICT(revision,path) DO NOTHING")
       .bind(snapshot.path,snapshot.text,snapshot.size,snapshot.sha256,k),
     audit(db,"publish",k,actor),
   ];

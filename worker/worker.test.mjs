@@ -311,9 +311,11 @@ test("history pages keep old releases reachable and retain the latest APK",async
   assert.equal(next.nextBefore,null);
   const adminFirst=await (await req("/api/admin/releases",{auth:true})).json();
   assert.equal(adminFirst.releases.length,80);
+  assert.deepEqual(adminFirst.totals,{live:82,content:81,removed:0});
   const adminNext=await (await req("/api/admin/releases?before="+adminFirst.nextBefore,{auth:true})).json();
   assert.equal(adminNext.releases.length,2);
   assert.equal(adminNext.nextBefore,null);
+  assert.deepEqual(adminNext.totals,adminFirst.totals);
   assert.equal((await req("/api/v1/releases?before=0")).status,400);
 });
 
