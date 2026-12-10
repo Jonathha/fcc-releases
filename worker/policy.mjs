@@ -44,11 +44,18 @@ const object = value => {
 };
 export function parseData(bytes) {
   assert(bytes.length>0&&bytes.length<=MAX_FILE,400,"Arquivo acima do limite ou vazio.");
-  let data;
-  try { data=JSON.parse(dec.decode(bytes)); }
+  // Reject BOM rather than changing bytes after calculating the published hash.
+  assert(!(bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf),400,"Salve o JSON em UTF-8 sem BOM.");
+  let data, schemaToken;
+  try {
+    data=JSON.parse(dec.decode(bytes),(key,value,context)=>{
+      if(key==="schema")schemaToken=context?.source;
+      return value;
+    });
+  }
   catch { throw new HttpError(400,"JSON ou UTF-8 inválido."); }
   object(data);
-  assert(Object.keys(data).every(k=>["schema","title","message","tone"].includes(k))&&data.schema===1,
+  assert(Object.keys(data).every(k=>["schema","title","message","tone"].includes(k))&&data.schema===1&&schemaToken==="1",
     400,"Formato de tela não suportado.");
   assert(typeof data.title === "string" && !/[\r\n]/u.test(data.title),400,"Título de tela inválido.");
   string(data.title,1,80);

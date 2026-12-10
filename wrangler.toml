@@ -25,3 +25,11 @@ namespace_id = "384510793"
   [ratelimits.simple]
   limit = 5
   period = 60
+
+[[ratelimits]]
+name = "PUBLIC_RATE_LIMIT"
+namespace_id = "384510794"
+
+  [ratelimits.simple]
+  limit = 300
+  period = 60

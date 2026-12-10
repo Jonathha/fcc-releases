@@ -1,4 +1,4 @@
-import {PATH, assert, digest, enc, fields, int} from "./policy.mjs";
+import {PATH, assert, commitSha, digest, enc, fields, int} from "./policy.mjs";
 
 const filesFor = async (db,revision) => (await db.prepare(
   "SELECT path,sha256,size FROM release_files WHERE revision = ? ORDER BY path"
@@ -69,13 +69,17 @@ export async function saveBuiltApk(db,apk) {
   return {registered:true};
 }
 
-export async function publishApk(db,raw,actor) {
+export async function publishApk(db,raw,actor,expectedSigner) {
   const data=fields(raw), version=int(raw.versionCode,1);
+  assert(typeof expectedSigner==="string"&&/^[0-9a-f]{64}$/.test(expectedSigner),503,"Certificado oficial não configurado.");
+  const commit=raw.commit===undefined?null:commitSha(raw.commit);
+  const approved=await db.prepare("SELECT commit_sha FROM built_apks WHERE version_code=? AND signer_sha256=?").bind(version,expectedSigner).first();
+  assert(approved&&(!commit||approved.commit_sha===commit),404,"Não há APK registrado e autorizado para esta compilação.");
   const k=await publicationKey({...data,kind:"apk",version},actor,raw.requestId);
   assert(data.maxVersion<version,400,"O APK novo deve ter número interno maior do que cada versão alvo.");
   const stm=db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha,apk_version,apk_name,apk_url,apk_sha256,apk_size)
-    SELECT ?,'apk','notice',?,?,?,?,commit_sha,version_code,version_name,url,sha256,size FROM built_apks WHERE version_code=? ON CONFLICT(publish_key) DO NOTHING RETURNING revision`);
-  const [first]=await db.batch([stm.bind(k,data.title,data.notes,data.minVersion,data.maxVersion,version),audit(db,"publish",k,actor)]);
+    SELECT ?,'apk','notice',?,?,?,?,commit_sha,version_code,version_name,url,sha256,size FROM built_apks WHERE version_code=? AND signer_sha256=? AND commit_sha=? ON CONFLICT(publish_key) DO NOTHING RETURNING revision`);
+  const [first]=await db.batch([stm.bind(k,data.title,data.notes,data.minVersion,data.maxVersion,version,expectedSigner,approved.commit_sha),audit(db,"publish",k,actor)]);
   const row=first.results[0]??await existingPublication(db,k);
   assert(row,404,"A Action ainda não registrou esse APK assinado.");
   return {revision:row.revision};
@@ -105,19 +109,26 @@ export async function publicList(db,before=null) {
   return {releases,latestApk:latest?publicRow(latest):null,nextBefore:all.results.length>50?releases.at(-1).revision:null};
 }
 
-export async function publicUpdate(db,version,clientRevision) {
+export async function publicUpdate(db,version,clientRevision,expectedSigner) {
   const [content,apk]=await Promise.all([
     db.prepare("SELECT revision,mode,title,notes FROM releases WHERE kind='content' AND removed_at IS NULL AND ? BETWEEN min_version AND max_version ORDER BY revision DESC LIMIT 1").bind(version).first(),
-    db.prepare("SELECT * FROM releases WHERE kind='apk' AND removed_at IS NULL AND ? BETWEEN min_version AND max_version AND apk_version > ? ORDER BY apk_version DESC,revision DESC LIMIT 1").bind(version,version).first(),
+    typeof expectedSigner==="string"&&/^[0-9a-f]{64}$/.test(expectedSigner)
+      ? db.prepare("SELECT r.* FROM releases r JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url AND b.sha256=r.apk_sha256 AND b.size=r.apk_size AND b.commit_sha=r.commit_sha AND b.version_name=r.apk_name WHERE r.kind='apk' AND r.removed_at IS NULL AND ? BETWEEN r.min_version AND r.max_version AND r.apk_version > ? AND b.signer_sha256=? ORDER BY r.apk_version DESC,r.revision DESC LIMIT 1").bind(version,version,expectedSigner).first()
+      : Promise.resolve(null),
   ]);
   const timestamp=Math.floor(Date.now()/1000);
   return {schema:1,issuedAt:timestamp,expiresAt:timestamp+300,forVersionCode:version,
-    apk:apk?{...apkRow(apk),title:apk.title,notes:apk.notes}:null,
+    apk:apk?{...apkRow(apk),signerSha256:expectedSigner,title:apk.title,notes:apk.notes}:null,
     content:content&&content.revision>=clientRevision?{...content,files:(await filesFor(db,content.revision)).map(file=>({...file,url:"/api/v1/files/"+content.revision+"/"+file.path.split("/").pop()}))}:null};
 }
 
 export async function readFile(db,revision,name) {
   if(name!=="home.json")return null;
-  return db.prepare("SELECT f.contents,f.sha256 FROM release_files f JOIN releases r ON r.revision=f.revision WHERE f.revision=? AND f.path=? AND r.removed_at IS NULL")
+  const row=await db.prepare("SELECT f.contents,f.sha256,f.size FROM release_files f JOIN releases r ON r.revision=f.revision WHERE f.revision=? AND f.path=? AND r.removed_at IS NULL")
     .bind(revision,PATH).first();
+  if(row){
+    const bytes=enc.encode(row.contents);
+    assert(bytes.length===row.size&&await digest(bytes)===row.sha256,503,"A revisão armazenada não passou na verificação de integridade.");
+  }
+  return row;
 }

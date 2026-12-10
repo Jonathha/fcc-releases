@@ -1,14 +1,16 @@
 import {assert,base64url,digest,enc,from64} from "./policy.mjs";
 
 export const ITERATIONS=12_000;
+export const STRONG_ITERATIONS=600_000;
 export const COOKIE="__Host-fcc_session";
 export const SESSION_SECONDS=8*60*60;
 
 // The password is randomly generated from at least 128 bits, not user-chosen.
-// Keep derivation cheap enough for the Workers Free CPU budget while using WebCrypto.
-export async function derivePassword(password,salt){
+// Keep existing high-entropy verifiers compatible; stronger verifiers are opt-in
+// until the deployment CPU budget has been validated.
+export async function derivePassword(password,salt,iterations=ITERATIONS){
   const key=await crypto.subtle.importKey("raw",enc.encode(password),"PBKDF2",false,["deriveBits"]);
-  return new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt,iterations:ITERATIONS},key,256));
+  return new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt,iterations},key,256));
 }
 export const passwordMode=env=>env.ADMIN_AUTH_MODE==="password";
 export function passwordConfig(env){
@@ -22,11 +24,11 @@ async function passwordAccount(env){
   const row=await env.DB.prepare("SELECT password_verifier FROM admin_accounts WHERE email=? AND enabled=1")
     .bind(email).first();
   const verifier=row?.password_verifier;
-  const m=typeof verifier==="string"?/^pbkdf2-sha256:12000:([A-Za-z0-9_-]{22}):([A-Za-z0-9_-]{43})$/.exec(verifier):null;
+  const m=typeof verifier==="string"?/^pbkdf2-sha256:(12000|600000):([A-Za-z0-9_-]{22}):([A-Za-z0-9_-]{43})$/.exec(verifier):null;
   assert(m,401,"E-mail ou senha inválidos.");
-  const salt=from64(m[1]),key=from64(m[2]);
-  assert(salt.length===16&&key.length===32&&base64url(salt)===m[1]&&base64url(key)===m[2],401,"E-mail ou senha inválidos.");
-  return {email,salt,key,verifier};
+  const iterations=Number(m[1]),salt=from64(m[2]),key=from64(m[3]);
+  assert(salt.length===16&&key.length===32&&base64url(salt)===m[2]&&base64url(key)===m[3],401,"E-mail ou senha inválidos.");
+  return {email,salt,key,verifier,iterations};
 }
 const nowSec=()=>Math.floor(Date.now()/1000);
 const tokenHash=token=>digest(enc.encode(token));
@@ -51,23 +53,28 @@ export async function enforceLoginLimit(req,env){
   assert(typeof ip==="string"&&/^[a-f0-9.:]{3,45}$/i.test(ip),503,"Não foi possível validar a origem da conexão.");
   const counter=await env.LOGIN_RATE_LIMIT.limit({key:"fcc-admin-login:"+ip.toLowerCase()});
   assert(counter.success===true,429,"Muitas tentativas. Espere um minuto e tente de novo.");
+  // One atomic, bounded counter shared by all edge locations.
+  const minute=Math.floor(nowSec()/60);
+  const global=await env.DB.prepare("INSERT INTO admin_login_window(slot,minute,attempts) VALUES(1,?,1) ON CONFLICT(slot) DO UPDATE SET minute=excluded.minute,attempts=CASE WHEN minute<>excluded.minute THEN 1 ELSE attempts+1 END WHERE minute<>excluded.minute OR attempts<60 RETURNING attempts").bind(minute).first();
+  assert(global,429,"Muitas tentativas de acesso ao painel. Espere um minuto e tente de novo.");
 }
 
 export async function login(env,raw){
   assert(raw&&typeof raw.email==="string"&&raw.email.length<=254&&typeof raw.password==="string"&&
     raw.password.length>=1&&raw.password.length<=200,400,"Informe o e-mail e a senha.");
   const config=await passwordAccount(env);
-  const got=await derivePassword(raw.password,config.salt);
+  const got=await derivePassword(raw.password,config.salt,config.iterations);
   assert(equal(got,config.key)&&raw.email.trim().toLowerCase()===config.email,401,"E-mail ou senha inválidos.");
   const token=base64url(crypto.getRandomValues(new Uint8Array(32)));
   const [version,hash]=await Promise.all([digest(enc.encode(config.email+"\n"+config.verifier)),tokenHash(token)]);
   const now=nowSec();
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO admin_sessions(token_hash,credential_version,created_at,expires_at) VALUES (?,?,?,?)").bind(hash,version,now,now+SESSION_SECONDS),
+  const [inserted]=await env.DB.batch([
+    env.DB.prepare("INSERT INTO admin_sessions(token_hash,credential_version,created_at,expires_at) SELECT ?,?,?,? FROM admin_accounts WHERE email=? AND enabled=1 AND password_verifier=? RETURNING token_hash").bind(hash,version,now,now+SESSION_SECONDS,config.email,config.verifier),
     env.DB.prepare("DELETE FROM admin_sessions WHERE expires_at <= ? OR credential_version <> ?").bind(now,version),
     // Never let sessions grow without bound (login is the only insert).
     env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash <> ? AND token_hash NOT IN (SELECT token_hash FROM admin_sessions WHERE token_hash <> ? ORDER BY created_at DESC,token_hash LIMIT 47)").bind(hash,hash)
   ]);
+  assert(inserted.results.length===1,401,"Entre no painel novamente.");
   return {cookie:cookieStr(token,SESSION_SECONDS),email:config.email};
 }
 

@@ -10,7 +10,7 @@ const SHA="a".repeat(40), TREE="b".repeat(40), SIGNER="c".repeat(64);
 const ADMIN="owner@example.test", TEAM="https://fcc-test.cloudflareaccess.com", AUD="test-fcc-releases-admin", SITE="https://fcc-releases.example.test";
 const JSON_BYTES=enc.encode(JSON.stringify({schema:1,title:"Bem-vindo!",message:"Um aviso de teste.",tone:"info"}));
 const CI_TOKEN="test-token-for-isolated-deployment-only";
-const migration=["0001_releases.sql","0002_admin_sessions.sql","0003_admin_accounts.sql","0004_github_connection.sql"].map(x=>
+const migration=["0001_releases.sql","0002_admin_sessions.sql","0003_admin_accounts.sql","0004_github_connection.sql","0005_security_limits.sql"].map(x=>
   readFileSync(new URL("../migrations/"+x,import.meta.url),"utf8")).join("\n");
 const keys=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
 const access=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
@@ -60,10 +60,11 @@ const fixture=(opts={})=>{
   };
   const env={DB:database(),ADMIN_EMAIL:ADMIN,ACCESS_TEAM_ORIGIN:TEAM,ACCESS_AUD:AUD,
     UPDATE_SIGNING_JWK:JSON.stringify(privateUpdate),APK_PUBLISHER_TOKEN:CI_TOKEN,APK_CERT_SHA256:SIGNER,
+    PUBLIC_RATE_LIMIT:{limit:async()=>({success:true})},
     ASSETS:{fetch:async request=>new Response(new URL(request.url).pathname)}};
   const handler=makeHandler(fetcher);
   const req=(path,{method="GET",body,token,origin=SITE,auth=false,...rem}={})=>handler(new Request(SITE+path,{method,
-    headers:{...(auth?{"Cf-Access-Jwt-Assertion":token??validAccess}:{}),
+    headers:{"CF-Connecting-IP":"192.0.2.10",...(auth?{"Cf-Access-Jwt-Assertion":token??validAccess}:{}),
       ...(origin?{"Origin":origin}:{}),...(body!==undefined?{"Content-Type":"application/json"}:{}),...rem},
     body:body===undefined?undefined:JSON.stringify(body)
   }),env);
@@ -272,6 +273,8 @@ test("password login issues hardened cookies, rejects cross-origin, expires sess
   assert.equal((await req("/api/admin/session",{Cookie:raw3})).status,200);
   await env.DB.batch([env.DB.prepare("UPDATE admin_accounts SET enabled=0 WHERE email=?").bind(ADMIN)]);
   assert.equal((await req("/api/admin/session",{Cookie:raw3})).status,401);
+  await env.DB.batch([env.DB.prepare("UPDATE admin_accounts SET enabled=1 WHERE email=?").bind(ADMIN)]);
+  assert.equal((await req("/api/admin/session",{Cookie:raw3})).status,401);
   await env.DB.batch([env.DB.prepare("UPDATE admin_accounts SET enabled=1,password_verifier=? WHERE email=?")
     .bind(await verifier(base64url(crypto.getRandomValues(new Uint8Array(18)))),ADMIN)]);
   assert.equal((await req("/api/admin/session",{Cookie:raw3})).status,401);
@@ -449,4 +452,58 @@ test("repository date filter handles repositories created within the period",asy
   };
   const result=await repository({},new URLSearchParams({days:"30"}),fetcher);
   assert.deepEqual(result.changes,[{path:"updates/home.json",status:"added"}]);
+});
+
+test("rejects noncanonical home data and never delivers mismatched stored bytes",async()=>{
+  const bom=Uint8Array.from([0xef,0xbb,0xbf,...JSON_BYTES]);
+  const b=fixture({bytes:bom});
+  assert.equal((await b.req("/api/admin/releases",{method:"POST",auth:true,body:valid})).status,400);
+  assert.throws(()=>parseData(enc.encode('{"schema":1.0,"title":"A","message":"B"}')));
+  const {req,env}=fixture();
+  const {revision}=await (await req("/api/admin/releases",{method:"POST",auth:true,body:valid})).json();
+  await env.DB.prepare("UPDATE release_files SET contents=? WHERE revision=?").bind("{}",revision).all();
+  assert.equal((await req("/api/v1/files/"+revision+"/home.json")).status,503);
+});
+
+test("public protection applies before signing, history or file access",async()=>{
+  const {req,env}=fixture();
+  let checks=0;
+  env.PUBLIC_RATE_LIMIT={limit:async()=>({success:++checks===1})};
+  assert.equal((await req("/api/v1/releases")).status,200);
+  for(const path of ["/api/v1/update?versionCode=132","/api/v1/releases","/api/v1/files/1/home.json"]){
+    const reply=await req(path);
+    assert.equal(reply.status,429);
+    assert.equal(reply.headers.get("Retry-After"),"60");
+  }
+  delete env.PUBLIC_RATE_LIMIT;
+  assert.equal((await req("/api/v1/releases")).status,503);
+});
+
+test("certificate rotation blocks stale registered APKs and previously published offers",async()=>{
+  const {req,env}=fixture();
+  const build={versionCode:133,versionName:"133",url:"https://github.com/Jonathha/fcc-releases/releases/download/v133/app.apk",sha256:"d".repeat(64),size:11,signerSha256:SIGNER,commit:SHA};
+  assert.equal((await req("/api/internal/apk",{method:"POST",body:build,Authorization:"Bearer "+CI_TOKEN})).status,201);
+  const release={kind:"apk",versionCode:133,minVersion:120,maxVersion:132,title:"Novo",notes:"",commit:SHA};
+  const publish=body=>req("/api/admin/releases",{method:"POST",auth:true,body});
+  assert.equal((await publish({...release,commit:"e".repeat(40)})).status,404);
+  assert.equal((await publish(release)).status,201);
+  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=132"))).apk.signerSha256,SIGNER);
+  env.APK_CERT_SHA256="f".repeat(64);
+  assert.equal((await publish(release)).status,404);
+  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=132"))).apk,null);
+  const content=await req("/api/admin/releases",{method:"POST",auth:true,body:valid});
+  assert.equal(content.status,201);
+  assert.ok((await validatedManifest(await req("/api/v1/update?versionCode=132"))).content);
+});
+
+test("global login limit shares a bounded window across IPs and expires",async()=>{
+  const {req,env}=fixture();
+  const minute=Math.floor(Date.now()/60000);
+  env.ADMIN_AUTH_MODE="password";
+  env.LOGIN_RATE_LIMIT={limit:async()=>({success:true})};
+  await env.DB.prepare("INSERT INTO admin_login_window(slot,minute,attempts) VALUES(1,?,60)").bind(minute).all();
+  assert.equal((await req("/api/auth/login",{method:"POST",body:{email:ADMIN,password:"invalid"}})).status,429);
+  await env.DB.prepare("UPDATE admin_login_window SET minute=?").bind(minute-1).all();
+  assert.equal((await req("/api/auth/login",{method:"POST",body:{email:ADMIN,password:"invalid"}})).status,401);
+  assert.equal((await env.DB.prepare("SELECT attempts FROM admin_login_window").first()).attempts,1);
 });

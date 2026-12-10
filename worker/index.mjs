@@ -17,6 +17,12 @@ const missing=()=>new HttpError(404,"Caminho não encontrado.");
 const method=()=>new HttpError(405,"Método não permitido.");
 const adminPath=p=>p==="/admin"||p.startsWith("/admin/")||p==="/api/admin"||p.startsWith("/api/admin/");
 const cursor=(params,key)=>params.has(key)?queryInt(params.get(key),1):null;
+async function enforcePublicLimit(req,env) {
+  const ip=req.headers.get("CF-Connecting-IP");
+  assert(typeof ip==="string"&&/^[a-f0-9.:]{3,45}$/i.test(ip)&&typeof env.PUBLIC_RATE_LIMIT?.limit==="function",503,"Proteção da API indisponível.");
+  const result=await env.PUBLIC_RATE_LIMIT.limit({key:"fcc-public:"+ip.toLowerCase()});
+  assert(result.success===true,429,"Muitas consultas. Tente novamente em um minuto.");
+}
 const publicLoginPath=p=>["/admin/login","/admin/login/","/admin/login/index.html"].includes(p);
 
 async function sign(data,env) {
@@ -46,13 +52,17 @@ export function makeHandler(fetcher=fetch) {
         if(p==="/api/auth/logout"){
           return json({ok:true,loggedOut:true},200,{"Set-Cookie":await logout(req,env)});
         }
+        if(env.ADMIN_REQUIRE_ACCESS==="true")await admin(req,env,fetcher);
         await enforceLoginLimit(req,env);
         const result=await login(env,await boundedBody(req,1500));
         return json({ok:true,email:result.email},200,{"Set-Cookie":result.cookie});
       }
       if(adminPath(p)&&!(localAuth&&publicLoginPath(p))){
         let email;
-        try{email=localAuth?await passwordAdmin(req,env):await admin(req,env,fetcher);}
+        try{
+          if(localAuth&&env.ADMIN_REQUIRE_ACCESS==="true")await admin(req,env,fetcher);
+          email=localAuth?await passwordAdmin(req,env):await admin(req,env,fetcher);
+        }
         catch(e){
           if(localAuth&&e instanceof HttpError&&e.status===401&&!p.startsWith("/api/")&&(m==="GET"||m==="HEAD")){
             return new Response(null,{status:302,headers:{...RESPONSE_HEADERS,"Location":"/admin/login/","Cache-Control":"no-store"}});
@@ -83,7 +93,7 @@ export function makeHandler(fetcher=fetch) {
           if(m!=="POST")throw method();
           sameOrigin(req);
           const body=await boundedBody(req);
-          if(body?.kind==="apk")return json(await publishApk(env.DB,body,email),201);
+          if(body?.kind==="apk")return json(await publishApk(env.DB,body,email,env.APK_CERT_SHA256),201);
           assert(body?.kind==="content" || body?.kind===undefined,400,"Tipo de atualização inválido.");
           const dto=contentInput(body);
           const key=await publicationKey({...dto,kind:"content"},email,body.requestId);
@@ -111,16 +121,21 @@ export function makeHandler(fetcher=fetch) {
         if(m!=="GET")throw method();
         const version=queryInt(u.searchParams.get("versionCode"),1);
         const clientRevision=queryInt(u.searchParams.get("revision")??"0",0);
-        return json(await sign(await publicUpdate(env.DB,version,clientRevision),env));
+        await enforcePublicLimit(req,env);
+        return json(await sign(await publicUpdate(env.DB,version,clientRevision,env.APK_CERT_SHA256),env));
       }
       if(p==="/api/v1/releases"){
         if(m!=="GET")throw method();
-        return json(await publicList(env.DB,cursor(u.searchParams,"before")));
+        const before=cursor(u.searchParams,"before");
+        await enforcePublicLimit(req,env);
+        return json(await publicList(env.DB,before));
       }
       const f=/^\/api\/v1\/files\/([0-9]+)\/([a-z0-9-]+\.json)$/.exec(p);
       if(f){
         if(m!=="GET")throw method();
-        const file=await readFile(env.DB,queryInt(f[1],1),f[2]);
+        const revision=queryInt(f[1],1);
+        await enforcePublicLimit(req,env);
+        const file=await readFile(env.DB,revision,f[2]);
         assert(file,404,"Arquivo não encontrado.");
         return new Response(enc.encode(file.contents),{headers:{...RESPONSE_HEADERS,
           "Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","ETag":'"'+file.sha256+'"'}});

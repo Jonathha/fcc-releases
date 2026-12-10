@@ -18,8 +18,13 @@ fica no GitHub Releases. Nada é publicado apenas por fazer push no app.
   `/admin/login/` após provisionar a conta. Não há cadastro público.
   O binding `LOGIN_RATE_LIMIT` (já declarado em `wrangler.toml`, Wrangler
   4.36+) reduz tentativas a 5 por minuto por IP e por local Cloudflare; este
-  limite é aproximado. Não há bloqueio global de conta nem escrita de
-  tentativas falhadas no D1. Conta inexistente, inativa ou sem verificador válido é recusada.
+  limite é aproximado. A migração `0005_security_limits.sql` acrescenta uma janela
+  global de até 60 tentativas por minuto e revoga sessões ao desativar ou alterar
+  a conta. A janela curta pode limitar logins legítimos sob carga; para proteção
+  adicional, configure Cloudflare Access com MFA para o painel e login,
+  inclua as rotas de autenticação na aplicação Access e defina
+  `ADMIN_REQUIRE_ACCESS=true` junto às variáveis de Access. Conta inexistente,
+  inativa ou sem verificador válido é recusada.
 - **Gerar e trocar a senha:** em diretório privado fora de qualquer repositório,
   execute `node worker/generate-admin.mjs generate /CAMINHO/privado/password /CAMINHO/privado/verifier`.
   A senha tem 144 bits aleatórios; os dois arquivos são de acesso restrito
@@ -29,7 +34,10 @@ fica no GitHub Releases. Nada é publicado apenas por fazer push no app.
   dono escolha a própria credencial, ele pode gerar no seu gerenciador uma
   senha aleatória de 24 caracteres ou mais em base64url e usar a opção
   `existing` com o arquivo privado correspondente. Trocar o verificador
-  invalida as sessões antigas. Cada sessão dura até 8h e o D1 guarda apenas o
+  invalida as sessões antigas. O argumento opcional `strong` gera um verificador
+  PBKDF2 de 600.000 iterações; valide primeiro o orçamento de CPU do Worker.
+  Verificadores existentes de 12.000 iterações continuam aceitos, exclusivamente
+  com credenciais aleatórias fortes. Cada sessão dura até 8h e o D1 guarda apenas o
   hash do token; a ação **Sair** revoga a sessão atual.
 - **Cloudflare Access opcional:** sem modo por senha,
   o Worker pode usar Access, sem senha própria. Proteja na mesma aplicação
@@ -74,6 +82,13 @@ fica no GitHub Releases. Nada é publicado apenas por fazer push no app.
   reutilizados para um APK diferente. A atestação da instalação no celular é
   separada; o servidor não trata metadados enviados pelo aplicativo como prova
   de autenticidade do APK instalado.
+
+As APIs públicas usam `PUBLIC_RATE_LIMIT` (300 consultas por minuto por IP e
+local Cloudflare). Aplique as migrações e disponibilize o binding antes de
+ativar esta versão. APKs registrados são novamente filtrados pelo certificado
+autorizado na publicação e na consulta. A verificação criptográfica dos bytes
+do APK continua na compilação oficial e no Android; o Worker não afirma ter
+verificado um binário inteiro apenas com os metadados.
 
 ## Revisão de conteúdo
 
