@@ -1,7 +1,7 @@
 import {admin} from "./auth.mjs";
 import {connectedGitHubEnv,finishGitHubConnect,githubConnectionStatus,startGitHubConnect,verifyGitHubConnect} from "./github-connect.mjs";
 import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
-import {HttpError,apkInput,assert,base64url,boundedBody,contentInput,enc,getSnapshot,queryInt,repository,sameOrigin,verifySecret} from "./policy.mjs";
+import {HttpError,apkInput,assert,base64url,boundedBody,contentInput,enc,getSnapshot,queryInt,repository,sameOrigin,verifyPublishedApk,verifySecret} from "./policy.mjs";
 import {adminList,existingPublication,publicationKey,publicList,publicUpdate,publishApk,publishContent,readFile,retract,saveBuiltApk} from "./store.mjs";
 
 const RESPONSE_HEADERS={
@@ -93,7 +93,7 @@ export function makeHandler(fetcher=fetch) {
           if(m!=="POST")throw method();
           sameOrigin(req);
           const body=await boundedBody(req);
-          if(body?.kind==="apk")return json(await publishApk(env.DB,body,email,env.APK_CERT_SHA256),201);
+          if(body?.kind==="apk")return json(await publishApk(env.DB,body,email,env.APK_CERT_SHA256,fetcher),201);
           assert(body?.kind==="content" || body?.kind===undefined,400,"Tipo de atualização inválido.");
           const dto=contentInput(body);
           const key=await publicationKey({...dto,kind:"content"},email,body.requestId);
@@ -115,6 +115,7 @@ export function makeHandler(fetcher=fetch) {
         const auth=req.headers.get("Authorization")??"";
         assert(auth.startsWith("Bearer ")&&await verifySecret(auth.slice(7),env.APK_PUBLISHER_TOKEN),401,"Credencial de publicação inválida.");
         const data=apkInput(await boundedBody(req),env.APK_CERT_SHA256);
+        await verifyPublishedApk(data,fetcher);
         return json(await saveBuiltApk(env.DB,data),201);
       }
       if(p==="/api/v1/update"){

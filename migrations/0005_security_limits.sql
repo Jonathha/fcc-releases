@@ -16,3 +16,8 @@ AFTER DELETE ON admin_accounts
 BEGIN
   DELETE FROM admin_sessions;
 END;
+CREATE TRIGGER IF NOT EXISTS admin_account_insert_sessions
+AFTER INSERT ON admin_accounts
+BEGIN
+  DELETE FROM admin_sessions;
+END;

@@ -1,4 +1,4 @@
-import {PATH, assert, commitSha, digest, enc, fields, int} from "./policy.mjs";
+import {PATH, assert, commitSha, digest, enc, fields, int, verifyPublishedApk} from "./policy.mjs";
 
 const filesFor = async (db,revision) => (await db.prepare(
   "SELECT path,sha256,size FROM release_files WHERE revision = ? ORDER BY path"
@@ -69,14 +69,17 @@ export async function saveBuiltApk(db,apk) {
   return {registered:true};
 }
 
-export async function publishApk(db,raw,actor,expectedSigner) {
+export async function publishApk(db,raw,actor,expectedSigner,fetcher=fetch) {
   const data=fields(raw), version=int(raw.versionCode,1);
   assert(typeof expectedSigner==="string"&&/^[0-9a-f]{64}$/.test(expectedSigner),503,"Certificado oficial não configurado.");
   const commit=raw.commit===undefined?null:commitSha(raw.commit);
-  const approved=await db.prepare("SELECT commit_sha FROM built_apks WHERE version_code=? AND signer_sha256=?").bind(version,expectedSigner).first();
+  const approved=await db.prepare("SELECT commit_sha,url,sha256,size FROM built_apks WHERE version_code=? AND signer_sha256=?").bind(version,expectedSigner).first();
   assert(approved&&(!commit||approved.commit_sha===commit),404,"Não há APK registrado e autorizado para esta compilação.");
   const k=await publicationKey({...data,kind:"apk",version},actor,raw.requestId);
   assert(data.maxVersion<version,400,"O APK novo deve ter número interno maior do que cada versão alvo.");
+  const previous=await existingPublication(db,k);
+  if(previous)return {revision:previous.revision};
+  await verifyPublishedApk(approved,fetcher);
   const stm=db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha,apk_version,apk_name,apk_url,apk_sha256,apk_size)
     SELECT ?,'apk','notice',?,?,?,?,commit_sha,version_code,version_name,url,sha256,size FROM built_apks WHERE version_code=? AND signer_sha256=? AND commit_sha=? ON CONFLICT(publish_key) DO NOTHING RETURNING revision`);
   const [first]=await db.batch([stm.bind(k,data.title,data.notes,data.minVersion,data.maxVersion,version,expectedSigner,approved.commit_sha),audit(db,"publish",k,actor)]);

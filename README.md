@@ -86,9 +86,10 @@ fica no GitHub Releases. Nada é publicado apenas por fazer push no app.
 As APIs públicas usam `PUBLIC_RATE_LIMIT` (300 consultas por minuto por IP e
 local Cloudflare). Aplique as migrações e disponibilize o binding antes de
 ativar esta versão. APKs registrados são novamente filtrados pelo certificado
-autorizado na publicação e na consulta. A verificação criptográfica dos bytes
-do APK continua na compilação oficial e no Android; o Worker não afirma ter
-verificado um binário inteiro apenas com os metadados.
+autorizado na publicação e na consulta. No registro e na publicação, o Worker
+confere tamanho e SHA-256 com o asset público retornado pelo GitHub Releases,
+sem reutilizar o token de leitura do repositório Android. A verificação do
+certificado dos bytes do APK continua na compilação oficial e no Android.
 
 ## Revisão de conteúdo
 

@@ -55,7 +55,7 @@ export async function enforceLoginLimit(req,env){
   assert(counter.success===true,429,"Muitas tentativas. Espere um minuto e tente de novo.");
   // One atomic, bounded counter shared by all edge locations.
   const minute=Math.floor(nowSec()/60);
-  const global=await env.DB.prepare("INSERT INTO admin_login_window(slot,minute,attempts) VALUES(1,?,1) ON CONFLICT(slot) DO UPDATE SET minute=excluded.minute,attempts=CASE WHEN minute<>excluded.minute THEN 1 ELSE attempts+1 END WHERE minute<>excluded.minute OR attempts<60 RETURNING attempts").bind(minute).first();
+  const global=await env.DB.prepare("INSERT INTO admin_login_window(slot,minute,attempts) VALUES(1,?,1) ON CONFLICT(slot) DO UPDATE SET minute=excluded.minute,attempts=CASE WHEN minute<excluded.minute THEN 1 ELSE attempts+1 END WHERE minute<excluded.minute OR (minute=excluded.minute AND attempts<60) RETURNING attempts").bind(minute).first();
   assert(global,429,"Muitas tentativas de acesso ao painel. Espere um minuto e tente de novo.");
 }
 
@@ -70,9 +70,9 @@ export async function login(env,raw){
   const now=nowSec();
   const [inserted]=await env.DB.batch([
     env.DB.prepare("INSERT INTO admin_sessions(token_hash,credential_version,created_at,expires_at) SELECT ?,?,?,? FROM admin_accounts WHERE email=? AND enabled=1 AND password_verifier=? RETURNING token_hash").bind(hash,version,now,now+SESSION_SECONDS,config.email,config.verifier),
-    env.DB.prepare("DELETE FROM admin_sessions WHERE expires_at <= ? OR credential_version <> ?").bind(now,version),
+    env.DB.prepare("DELETE FROM admin_sessions WHERE (expires_at <= ? OR credential_version <> ?) AND EXISTS (SELECT 1 FROM admin_sessions WHERE token_hash=?)").bind(now,version,hash),
     // Never let sessions grow without bound (login is the only insert).
-    env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash <> ? AND token_hash NOT IN (SELECT token_hash FROM admin_sessions WHERE token_hash <> ? ORDER BY created_at DESC,token_hash LIMIT 47)").bind(hash,hash)
+    env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash <> ? AND token_hash NOT IN (SELECT token_hash FROM admin_sessions WHERE token_hash <> ? ORDER BY created_at DESC,token_hash LIMIT 47) AND EXISTS (SELECT 1 FROM admin_sessions WHERE token_hash=?)").bind(hash,hash,hash)
   ]);
   assert(inserted.results.length===1,401,"Entre no painel novamente.");
   return {cookie:cookieStr(token,SESSION_SECONDS),email:config.email};

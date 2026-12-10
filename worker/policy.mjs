@@ -130,6 +130,20 @@ const githubApi=(path,options,fetcher)=>fetcher("https://api.github.com"+path,{
   ...options,redirect:"error",signal:AbortSignal.timeout(7500),
   headers:{Accept:"application/vnd.github+json","User-Agent":"fcc-releases","X-GitHub-Api-Version":"2022-11-28",...options.headers}
 });
+// Verify the exact public release asset independently of the registration caller.
+export async function verifyPublishedApk(apk,fetcher=fetch) {
+  const url=new URL(apk.url);
+  assert(url.origin==="https://github.com"&&url.pathname.startsWith(APK_PREFIX),400,"URL de APK inválida.");
+  const parts=url.pathname.slice(APK_PREFIX.length).split("/");
+  assert(parts.length===2&&/^[A-Za-z0-9_.-]+$/.test(parts[0]),400,"Tag do APK inválida.");
+  const response=await githubApi("/repos/Jonathha/fcc-releases/releases/tags/"+encodeURIComponent(parts[0]),{},fetcher);
+  assert(response.ok,502,"Não foi possível confirmar o APK publicado no GitHub.");
+  const release=await response.json();
+  assert(release?.draft===false&&Array.isArray(release.assets),502,"O APK não pertence a uma release pública confirmada.");
+  const asset=release.assets.find(item=>item?.browser_download_url===apk.url);
+  assert(asset?.state==="uploaded"&&asset.size===apk.size&&asset.digest==="sha256:"+apk.sha256,
+    409,"Tamanho ou SHA-256 do APK diverge do arquivo publicado no GitHub.");
+}
 let appTokenCache;
 async function githubAppToken(env,fetcher) {
   const id=env.GITHUB_APP_ID, file=env.GITHUB_APP_PRIVATE_JWK;

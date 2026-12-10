@@ -49,6 +49,10 @@ const fixture=(opts={})=>{
     assert.equal(u.origin,"https://api.github.com");
     const override=await opts.github?.(u,init);
     if(override)return override;
+    if(u.pathname==="/repos/Jonathha/fcc-releases/releases/tags/v133")return Response.json({draft:false,assets:[{
+      state:"uploaded",browser_download_url:"https://github.com/Jonathha/fcc-releases/releases/download/v133/app.apk",
+      size:11,digest:"sha256:"+"d".repeat(64)
+    }]});
     if(u.pathname.endsWith("/commits/main")||u.pathname.endsWith("/commits/"+SHA))return Response.json({sha:SHA,commit:{tree:{sha:TREE}}});
     if(u.pathname.endsWith("/git/trees/"+TREE))return Response.json({tree:[{path:"updates/home.json",type:"blob"},{path:"app/Plain.kt",type:"blob"}],truncated:false});
     if(u.pathname.endsWith("/contents/updates/home.json")){
@@ -506,4 +510,38 @@ test("global login limit shares a bounded window across IPs and expires",async()
   await env.DB.prepare("UPDATE admin_login_window SET minute=?").bind(minute-1).all();
   assert.equal((await req("/api/auth/login",{method:"POST",body:{email:ADMIN,password:"invalid"}})).status,401);
   assert.equal((await env.DB.prepare("SELECT attempts FROM admin_login_window").first()).attempts,1);
+});
+
+test("registration and publication check the exact release asset from GitHub",async()=>{
+  let changed=false;
+  const {req}=fixture({github:u=>{
+    if(u.pathname==="/repos/Jonathha/fcc-releases/releases/tags/v133"&&changed)return Response.json({
+      draft:false,assets:[{state:"uploaded",browser_download_url:"https://github.com/Jonathha/fcc-releases/releases/download/v133/app.apk",size:12,digest:"sha256:"+"e".repeat(64)}]
+    });
+  }});
+  const build={versionCode:133,versionName:"133",url:"https://github.com/Jonathha/fcc-releases/releases/download/v133/app.apk",sha256:"d".repeat(64),size:11,signerSha256:SIGNER,commit:SHA};
+  const post=body=>req("/api/internal/apk",{method:"POST",body,Authorization:"Bearer "+CI_TOKEN});
+  assert.equal((await post({...build,size:12})).status,409);
+  assert.equal((await post(build)).status,201);
+  changed=true;
+  assert.equal((await req("/api/admin/releases",{method:"POST",auth:true,body:{kind:"apk",versionCode:133,minVersion:120,maxVersion:132,title:"Novo",notes:"",commit:SHA}})).status,409);
+  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=132"))).apk,null);
+});
+
+test("strong verifier remains compatible with optional additional Access protection",async()=>{
+  const {req,env}=fixture();
+  const {STRONG_ITERATIONS,derivePassword}=await import("./password.mjs");
+  const salt=crypto.getRandomValues(new Uint8Array(16)), password=base64url(crypto.getRandomValues(new Uint8Array(18)));
+  const verifier="pbkdf2-sha256:"+STRONG_ITERATIONS+":"+base64url(salt)+":"+base64url(await derivePassword(password,salt,STRONG_ITERATIONS));
+  await env.DB.prepare("INSERT INTO admin_accounts(email,password_verifier) VALUES(?,?)").bind(ADMIN,verifier).all();
+  env.ADMIN_AUTH_MODE="password";
+  env.ADMIN_REQUIRE_ACCESS="true";
+  env.LOGIN_RATE_LIMIT={limit:async()=>({success:true})};
+  const body={email:ADMIN,password};
+  assert.equal((await req("/api/auth/login",{method:"POST",body})).status,401);
+  const response=await req("/api/auth/login",{method:"POST",body,auth:true});
+  assert.equal(response.status,200);
+  const Cookie=response.headers.get("Set-Cookie").split(";")[0];
+  assert.equal((await req("/api/admin/session",{Cookie})).status,401);
+  assert.equal((await req("/api/admin/session",{Cookie,auth:true})).status,200);
 });
