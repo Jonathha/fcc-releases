@@ -1,0 +1,104 @@
+import {admin} from "./auth.mjs";
+import {HttpError,apkInput,assert,base64url,boundedBody,contentInput,enc,getSnapshot,queryInt,repository,sameOrigin,verifySecret} from "./policy.mjs";
+import {adminList,publicList,publicUpdate,publishApk,publishContent,readFile,retract,saveBuiltApk} from "./store.mjs";
+
+const RESPONSE_HEADERS={
+  "X-Content-Type-Options":"nosniff",
+  "Referrer-Policy":"no-referrer",
+  "X-Frame-Options":"DENY",
+  "Permissions-Policy":"camera=(), microphone=(), geolocation=()",
+  "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+};
+const json=(obj,status=200,extra={})=>new Response(JSON.stringify(obj),{status,headers:{
+  ...RESPONSE_HEADERS,"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store",...extra}});
+const missing=()=>new HttpError(404,"Caminho não encontrado.");
+const method=()=>new HttpError(405,"Método não permitido.");
+const adminPath=p=>p==="/admin"||p.startsWith("/admin/")||p==="/api/admin"||p.startsWith("/api/admin/");
+
+async function sign(data,env) {
+  const configured=env.UPDATE_SIGNING_JWK;
+  assert(typeof configured==="string"&&configured.length<4000,503,"Assinatura de atualizações não configurada.");
+  let key;
+  try{
+    key=await crypto.subtle.importKey("jwk",JSON.parse(configured),{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+  }catch {throw new HttpError(503,"Assinatura de atualizações não configurada.");}
+  const bytes=enc.encode(JSON.stringify(data));
+  // Avoid spreading a potentially long rendered manifest through Function#apply.
+  assert(bytes.length<=24_000,500,"Manifesto acima do limite permitido.");
+  return {payload:base64url(bytes),signature:base64url(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,bytes))};
+}
+
+export function makeHandler(fetcher=fetch) {
+  return async (req,env) => {
+    try {
+      const u=new URL(req.url), p=u.pathname, m=req.method;
+      // Reject all encodings on privileged paths, including encoded separators.
+      if(/^\/(api|admin)/.test(p)&&!/^\/[a-z0-9./_-]*$/.test(p))throw missing();
+      if(adminPath(p)){
+        const email=await admin(req,env,fetcher);
+        if(p==="/api/admin/session"){if(m!=="GET")throw method();return json({email});}
+        if(p==="/api/admin/repository"){if(m!=="GET")throw method();return json(await repository(env,u.searchParams,fetcher));}
+        if(p==="/api/admin/releases"){
+          if(m==="GET")return json(await adminList(env.DB));
+          if(m!=="POST")throw method();
+          sameOrigin(req);
+          const body=await boundedBody(req);
+          if(body?.kind==="apk")return json(await publishApk(env.DB,body,email),201);
+          assert(body?.kind==="content" || body?.kind===undefined,400,"Tipo de atualização inválido.");
+          const dto=contentInput(body);
+          const snapshot=await getSnapshot(env,dto.commit,fetcher);
+          return json(await publishContent(env.DB,dto,snapshot,email),201);
+        }
+        const deleteMatch=/^\/api\/admin\/releases\/([0-9]+)$/.exec(p);
+        if(deleteMatch){
+          if(m!=="DELETE")throw method();
+          sameOrigin(req);
+          return json(await retract(env.DB,queryInt(deleteMatch[1],1),email));
+        }
+        if(p.startsWith("/api/")||p==="/api/admin")throw missing();
+      }
+      if(p==="/api/internal/apk"){
+        if(m!=="POST")throw method();
+        const auth=req.headers.get("Authorization")??"";
+        assert(auth.startsWith("Bearer ")&&await verifySecret(auth.slice(7),env.APK_PUBLISHER_TOKEN),401,"Credencial de publicação inválida.");
+        const data=apkInput(await boundedBody(req),env.APK_CERT_SHA256);
+        return json(await saveBuiltApk(env.DB,data),201);
+      }
+      if(p==="/api/v1/update"){
+        if(m!=="GET")throw method();
+        const version=queryInt(u.searchParams.get("versionCode"),1);
+        const clientRevision=queryInt(u.searchParams.get("revision")??"0",0);
+        return json(await sign(await publicUpdate(env.DB,version,clientRevision),env));
+      }
+      if(p==="/api/v1/releases"){
+        if(m!=="GET")throw method();
+        return json(await publicList(env.DB));
+      }
+      const f=/^\/api\/v1\/files\/([0-9]+)\/([a-z0-9-]+\.json)$/.exec(p);
+      if(f){
+        if(m!=="GET")throw method();
+        const file=await readFile(env.DB,queryInt(f[1],1),f[2]);
+        assert(file,404,"Arquivo não encontrado.");
+        return new Response(enc.encode(file.contents),{headers:{...RESPONSE_HEADERS,
+          "Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","ETag":'"'+file.sha256+'"'}});
+      }
+      if(p==="/api"||p.startsWith("/api/"))throw missing();
+      if(m!=="GET"&&m!=="HEAD")throw method();
+      // Asset routing can canonicalize requests. Block encoded paths so they cannot
+      // alias protected paths before the application checks the signed Access session.
+      if(p.includes("%")||p.includes("\\")||p.includes("//"))throw missing();
+      const result=await env.ASSETS.fetch(req);
+      const headers=new Headers(result.headers);
+      for(const [k,v] of Object.entries(RESPONSE_HEADERS))headers.set(k,v);
+      // Never store a protected admin response in browser/CDN history caches.
+      if(adminPath(p))headers.set("Cache-Control","no-store");
+      return new Response(result.body,{status:result.status,statusText:result.statusText,headers});
+    }catch(e){
+      if(e instanceof HttpError)return json({error:e.message},e.status);
+      // No provider responses, credentials, SQL, or request details in errors/logs.
+      return json({error:"Serviço temporariamente indisponível."},503);
+    }
+  };
+}
+
+export default {fetch:makeHandler()};

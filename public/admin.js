@@ -1,0 +1,439 @@
+import { api, el, stamp, updateBadge } from '/common.js';
+
+const $ = (selector) => document.querySelector(selector);
+const form = $('#draft-form');
+const table = $('#repo-list');
+const dialog = $('#confirm-dialog');
+const notice = $('#dashboard-notice');
+const submit = $('#save-draft');
+const selections = new Set();
+const panels = [...document.querySelectorAll('.panel')];
+const navigation = [...document.querySelectorAll('[data-page]')];
+const releases = { rows: null, builds: [], error: null };
+const repository = { commit: '', files: [], changes: [], truncated: false, requested: false, loading: false, id: 0 };
+let selectedCommit = '';
+let apkChoice = '';
+let filter = 'all';
+let authorized = false;
+let actionInFlight = false;
+let releaseRequest = 0;
+let activePage = '';
+
+function feedback(message, error = false) {
+  notice.textContent = message;
+  notice.hidden = !message;
+  notice.classList.toggle('error', error);
+}
+
+function draftError(message) {
+  const err = $('#draft-error');
+  err.textContent = message;
+  err.hidden = !message;
+}
+
+function panelFor(code) {
+  return panels.find(panel => panel.id === code) || panels[0];
+}
+
+function route() {
+  const next = panelFor(location.hash.slice(1)).id;
+  if (next === activePage) return;
+  panels.forEach(panel => { panel.hidden = panel.id !== next; });
+  const menuPage = next === 'nova' ? 'atualizacoes' : next;
+  navigation.forEach(link => {
+    if (link.dataset.page === menuPage) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  if (activePage) {
+    panelFor(next).querySelector('h1')?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+  activePage = next;
+  if (next === 'arquivos' && authorized && !repository.requested) loadRepo();
+  if (next === 'nova') renderSelection();
+}
+window.addEventListener('hashchange', route);
+
+function statusName(row) {
+  return row.removedAt ? 'Retirada' : 'Publicada';
+}
+
+function makeButton(label, handler, classes = 'secondary') {
+  const button = el('button', label, `button ${classes}`);
+  button.type = 'button';
+  button.addEventListener('click', () => handler(button));
+  return button;
+}
+
+function makeUpdate(row, withActions) {
+  const entry = el('article', '', 'update-row');
+  const description = el('div');
+  const meta = el('div', '', 'history-meta');
+  meta.append(
+    el('span', statusName(row), `badge ${row.removedAt ? 'retired' : 'good'}`),
+    el('span', `${updateBadge(row)} · Revisão ${row.revision}`, 'muted'),
+  );
+  const date = stamp(row.createdAt);
+  if (date) meta.append(el('span', date, 'muted'));
+  description.append(meta, el('h3', row.title));
+  const versions = Number.isInteger(row.maxVersion) && row.maxVersion < 2147483647
+    ? `Versões ${row.minVersion} a ${row.maxVersion}` : `A partir da versão ${row.minVersion}`;
+  const info = el('details', '', 'row-notes');
+  const summary = el('summary', 'Ver detalhes');
+  const details = el('p', [
+    versions,
+    row.commit ? `Commit ${row.commit.slice(0, 12)}` : '',
+    ...(row.files || []).map(({ path }) => path),
+    row.notes,
+  ].filter(Boolean).join('\n'));
+  info.append(summary, details);
+  description.append(info);
+  entry.append(description);
+  if (withActions && !row.removedAt) {
+    const buttons = el('div', '', 'item-actions');
+    buttons.append(makeButton('Retirar do ar', () => askRemove(row)));
+    entry.append(buttons);
+  }
+  return entry;
+}
+
+function renderReleaseList(target, rows, withActions) {
+  if (releases.error) {
+    target.replaceChildren(el('p', releases.error, 'empty'), makeButton('Tentar de novo', () => loadReleases()));
+  } else if (!rows) {
+    target.replaceChildren(el('p', 'Carregando atualizações…', 'empty'));
+  } else if (!rows.length) {
+    target.replaceChildren(el('p', 'Nenhuma atualização neste filtro.', 'empty'));
+  } else {
+    target.replaceChildren(...rows.map(row => makeUpdate(row, withActions)));
+  }
+  target.setAttribute('aria-busy', String(!rows && !releases.error));
+}
+
+function renderReleaseState() {
+  const rows = releases.rows;
+  const live = rows?.filter(row => !row.removedAt);
+  const values = [
+    ['Em circulação', live?.length],
+    ['Revisões remotas', live?.filter(row => row.kind === 'content').length],
+    ['Retiradas', rows?.filter(row => row.removedAt).length],
+  ];
+  const metrics = $('#metrics');
+  metrics.setAttribute('aria-busy', String(!rows && !releases.error));
+  metrics.replaceChildren(...values.map(([label, count]) => {
+    const block = el('div', '', 'metric');
+    block.append(el('strong', count === undefined ? '—' : String(count)), el('span', label));
+    return block;
+  }));
+  renderReleaseList($('#recent-list'), rows?.slice(0, 4), false);
+  renderReleaseList($('#all-list'), rows?.filter(row => filter === 'all'
+    || (filter === 'removed' ? row.removedAt : !row.removedAt)), true);
+  updateBuildChooser();
+}
+
+async function loadReleases() {
+  if (!authorized) return;
+  const req = ++releaseRequest;
+  releases.error = null;
+  renderReleaseState();
+  try {
+    const data = await api('/api/admin/releases');
+    if (req !== releaseRequest) return;
+    if (!Array.isArray(data.releases) || !Array.isArray(data.apkBuilds)) throw new Error('A lista de atualizações retornou dados inválidos.');
+    releases.rows = data.releases.sort((a, b) => b.revision - a.revision);
+    releases.builds = data.apkBuilds.sort((a, b) => b.versionCode - a.versionCode);
+  } catch (error) {
+    if (req !== releaseRequest) return;
+    releases.error = error.message;
+  } finally {
+    if (req === releaseRequest) renderReleaseState();
+  }
+}
+$('#filters').addEventListener('click', event => {
+  const button = event.target.closest('button[data-filter]');
+  if (!button) return;
+  filter = button.dataset.filter;
+  [...$('#filters').querySelectorAll('button')].forEach(node => node.setAttribute('aria-pressed', String(node === button)));
+  renderReleaseState();
+});
+
+function updateBuildChooser() {
+  const select = $('#apk-build');
+  const current = select.value || apkChoice;
+  const live = new Set((releases.rows || []).filter(row => row.kind === 'apk' && !row.removedAt && row.versionCode)
+    .map(row => row.versionCode));
+  const options = releases.builds.filter(build => !live.has(build.versionCode))
+    .map(build => {
+      const option = el('option', `${build.versionName} · código ${build.versionCode}`);
+      option.value = String(build.versionCode);
+      return option;
+    });
+  const empty = el('option', 'Escolha uma compilação');
+  empty.value = '';
+  select.replaceChildren(empty, ...options);
+  if (options.some(option => option.value === current)) select.value = current;
+  $('#build-status').textContent = versionsNote(options.length);
+}
+
+function versionsNote(count) {
+  if (releases.error) return 'Não foi possível consultar as compilações verificadas.';
+  if (!releases.rows) return 'Consultando compilações…';
+  return count ? 'Somente compilações recebidas do fluxo de release são exibidas.'
+    : 'Nenhuma compilação verificada disponível. Execute primeiro o fluxo de release no GitHub.';
+}
+$('#apk-build').addEventListener('change', event => { apkChoice = event.target.value; });
+
+function renderSelection() {
+  const count = selections.size;
+  const short = selectedCommit.slice(0, 12);
+  $('#selection-count').textContent = count ? `${count} ${count === 1 ? 'arquivo selecionado' : 'arquivos selecionados'}` : 'Nenhum arquivo selecionado';
+  $('#draft-files').textContent = count ? `Commit ${short}\n${[...selections].join('\n')}` : 'Nenhum arquivo selecionado.';
+}
+
+function renderRepo() {
+  if (repository.loading) return;
+  if (!repository.commit) return;
+  const needle = $('#repo-search').value.trim().toLowerCase();
+  const deltas = new Map(repository.changes.map(change => [change.path, change.status]));
+  const sorted = repository.files.filter(file => file.path.toLowerCase().includes(needle))
+    .sort((a, b) => Number(b.eligible) - Number(a.eligible) || Number(deltas.has(b.path)) - Number(deltas.has(a.path)) || a.path.localeCompare(b.path));
+  const visible = sorted.slice(0, 350);
+  const rows = visible.map(file => {
+    const row = el(file.eligible ? 'label' : 'div', '', `file-row${file.eligible ? ' selectable' : ''}`);
+    if (file.eligible) {
+      const choose = el('input');
+      choose.type = 'checkbox';
+      choose.checked = selections.has(file.path) && selectedCommit === repository.commit;
+      choose.addEventListener('change', () => {
+        if (choose.checked) {
+          if (selectedCommit !== repository.commit) selections.clear();
+          selectedCommit = repository.commit;
+          selections.add(file.path);
+        } else if (selectedCommit === repository.commit) {
+          selections.delete(file.path);
+        }
+        renderSelection();
+      });
+      row.append(choose);
+    }
+    const cells = el('span', '', 'meta-pair');
+    if (file.eligible) cells.append(el('span', 'Compatível', 'badge good'));
+    const delta = deltas.get(file.path);
+    if (delta) cells.append(el('span', { added: 'Novo', modified: 'Alterado', renamed: 'Renomeado', removed: 'Removido' }[delta] || 'Alterado', 'badge neutral'));
+    row.append(el('code', file.path, 'file-path'), cells);
+    return row;
+  });
+  for (const file of repository.changes.filter(change => change.status === 'removed' && change.path.toLowerCase().includes(needle)).slice(0, 20)) {
+    const row = el('div', '', 'file-row');
+    row.append(el('code', file.path, 'file-path'), el('span', 'Removido', 'badge retired'));
+    rows.push(row);
+  }
+  if (!rows.length) rows.push(el('p', 'Nenhum arquivo encontrado.', 'empty'));
+  if (visible.length < sorted.length || repository.truncated) {
+    rows.push(el('p', 'Lista parcial. Digite o caminho para filtrar os arquivos carregados.', 'empty'));
+  }
+  table.replaceChildren(...rows);
+}
+
+async function loadRepo() {
+  if (!authorized) return;
+  const head = $('#repo-head').value.trim();
+  const base = $('#repo-base').value.trim();
+  if (!head) {
+    $('#repo-commit').textContent = 'Informe um commit ou uma branch.';
+    $('#repo-head').focus();
+    return;
+  }
+  repository.requested = true;
+  repository.loading = true;
+  const req = ++repository.id;
+  const status = $('#repo-commit');
+  const overview = $('#overview-repo');
+  status.textContent = 'Consultando o GitHub…';
+  overview.textContent = status.textContent;
+  $('#reload-repo').disabled = true;
+  table.replaceChildren();
+  table.setAttribute('aria-busy', 'true');
+  try {
+    const query = new URLSearchParams({ ref: head });
+    if (base) query.set('base', base);
+    const data = await api(`/api/admin/repository?${query}`);
+    if (req !== repository.id) return;
+    if (!/^[a-f0-9]{40}$/i.test(data.commit) || !Array.isArray(data.files)) throw new Error('O GitHub não retornou um commit válido.');
+    repository.commit = data.commit;
+    repository.files = data.files.filter(file => file && typeof file.path === 'string');
+    repository.changes = Array.isArray(data.changes) ? data.changes : [];
+    repository.truncated = data.truncated === true;
+    const other = selections.size && selectedCommit !== repository.commit;
+    status.textContent = `Commit ${data.commit.slice(0, 12)} · ${repository.files.length} arquivos${other ? ' · Selecionar aqui substitui a seleção anterior.' : ''}`;
+    const changes = repository.changes.length;
+    const current = `Commit ${data.commit.slice(0, 12)}`;
+    const changeText = repository.truncated ? ` · Lista parcial: ${changes} alterações encontradas.`
+      : changes ? ` · ${changes} ${changes === 1 ? 'arquivo diferente' : 'arquivos diferentes'} da base.` : ' · Sem alterações de arquivos em relação à base.';
+    overview.textContent = current + (base ? changeText : ' · Ainda não há uma revisão base para comparar.');
+  } catch (error) {
+    if (req !== repository.id) return;
+    repository.commit = '';
+    status.textContent = error.message;
+    overview.textContent = error.message;
+  } finally {
+    if (req === repository.id) {
+      repository.loading = false;
+      $('#reload-repo').disabled = false;
+      table.setAttribute('aria-busy', 'false');
+      renderRepo();
+    }
+  }
+}
+
+$('#reload-repo').addEventListener('click', loadRepo);
+$('#repo-search').addEventListener('input', renderRepo);
+for (const input of [$('#repo-head'), $('#repo-base')]) input.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    loadRepo();
+  }
+});
+
+function setKind() {
+  const apk = new FormData(form).get('kind') === 'apk';
+  $('#remote-section').hidden = apk;
+  $('#remote-mode').hidden = apk;
+  $('#apk-section').hidden = !apk;
+  $('#apk-build').required = apk;
+  draftError('');
+}
+form.querySelectorAll('input[name=kind]').forEach(node => node.addEventListener('change', setKind));
+
+function confirm({ title, explanation, preview, verb, danger = false }) {
+  if (dialog.open) return Promise.resolve(false);
+  $('#confirm-title').textContent = title;
+  $('#confirm-text').textContent = explanation;
+  $('#confirm-preview').textContent = preview || '';
+  const yes = $('#confirm-yes');
+  yes.className = `button ${danger ? 'danger' : 'primary'}`;
+  yes.textContent = verb;
+  dialog.returnValue = '';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'accept'), { once: true });
+    dialog.showModal();
+  });
+}
+
+async function askRemove(row) {
+  if (!authorized || actionInFlight) return;
+  if (!await confirm({
+    title: 'Retirar atualização do ar?',
+    explanation: 'Ela deixa de ser oferecida em novas consultas. O histórico fica salvo. Isso não desinstala um APK que alguém já instalou.',
+    preview: row.title,
+    verb: 'Retirar do ar',
+    danger: true,
+  }) || actionInFlight) return;
+  actionInFlight = true;
+  feedback('Retirando atualização do ar…');
+  try {
+    await api(`/api/admin/releases/${encodeURIComponent(row.revision)}`, { method: 'DELETE' });
+    feedback('Atualização retirada do ar.');
+    await loadReleases();
+  } catch (error) {
+    feedback(error.message, true);
+  } finally {
+    actionInFlight = false;
+  }
+}
+
+function formPayload() {
+  const data = new FormData(form);
+  const title = data.get('title').trim();
+  const notes = data.get('notes').trim();
+  if (!title) throw new Error('Preencha o título.');
+  const minVersion = Number(data.get('minVersion'));
+  const chosenMax = data.get('maxVersion') ? Number(data.get('maxVersion')) : null;
+  if (chosenMax !== null && chosenMax < minVersion) throw new Error('A versão final precisa ser igual ou maior que a inicial.');
+  const kind = data.get('kind');
+  if (kind === 'apk') {
+    const build = releases.builds.find(item => String(item.versionCode) === data.get('build'));
+    if (!build) throw new Error('Selecione uma compilação assinada.');
+    const maxVersion = chosenMax ?? build.versionCode - 1;
+    if (minVersion >= build.versionCode || maxVersion >= build.versionCode) {
+      throw new Error('Escolha versões anteriores ao código da compilação nova.');
+    }
+    return { kind, commit: build.commit, paths: [], title, notes, mode: 'notice', minVersion, maxVersion, versionCode: build.versionCode };
+  }
+  if (!selections.size || !selectedCommit) throw new Error('Selecione os arquivos compatíveis na aba Arquivos.');
+  return { kind, commit: selectedCommit, paths: [...selections], title, notes, mode: data.get('mode'), minVersion, maxVersion: chosenMax ?? 2147483647 };
+}
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!authorized || actionInFlight) return;
+  draftError('');
+  let input;
+  try {
+    input = formPayload();
+  } catch (error) {
+    draftError(error.message);
+    return;
+  }
+  const versions = input.maxVersion === 2147483647 ? `A partir da versão ${input.minVersion}`
+    : `Versões ${input.minVersion} a ${input.maxVersion}`;
+  const preview = [input.title, updateBadge(input), versions, `Commit ${input.commit.slice(0, 12)}`, ...input.paths, input.notes].join('\n');
+  if (!await confirm({
+    title: 'Publicar atualização?',
+    explanation: 'A revisão passa a ser oferecida ao grupo de versões selecionado.',
+    preview,
+    verb: 'Publicar agora',
+  }) || actionInFlight) return;
+  actionInFlight = true;
+  submit.disabled = true;
+  submit.textContent = 'Publicando…';
+  try {
+    const result = await api('/api/admin/releases', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    });
+    if (!Number.isInteger(result.revision)) throw new Error('Não foi possível confirmar a publicação. Confira o histórico antes de tentar de novo.');
+    form.reset();
+    selections.clear();
+    selectedCommit = '';
+    apkChoice = '';
+    setKind();
+    renderSelection();
+    renderRepo();
+    feedback(`Revisão ${result.revision} publicada.`);
+    filter = 'all';
+    [...$('#filters').querySelectorAll('button')].forEach(button => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
+    location.hash = 'atualizacoes';
+    await loadReleases();
+  } catch (error) {
+    draftError(error.message);
+  } finally {
+    submit.disabled = false;
+    submit.textContent = 'Revisar publicação';
+    actionInFlight = false;
+  }
+});
+
+async function init() {
+  route();
+  setKind();
+  renderSelection();
+  submit.disabled = true;
+  $('#reload-repo').disabled = true;
+  try {
+    const user = await api('/api/admin/session');
+    if (typeof user.email !== 'string' || !user.email.includes('@')) throw new Error('Seu acesso ao painel não foi confirmado.');
+    authorized = true;
+    $('#session').textContent = user.email;
+    submit.disabled = false;
+    $('#reload-repo').disabled = false;
+    await loadReleases();
+    const history = releases.rows?.find(row => !row.removedAt && /^[a-f0-9]{40}$/.test(row.commit));
+    if (history && !$('#repo-base').value && !repository.requested) $('#repo-base').value = history.commit;
+    if (!repository.requested) loadRepo();
+  } catch (error) {
+    releases.error = error.message;
+    feedback(error.message, true);
+    renderReleaseState();
+  }
+}
+init();
