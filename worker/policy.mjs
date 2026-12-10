@@ -11,6 +11,8 @@ export const dec = new TextDecoder("utf-8", {fatal:true});
 export const REPO = "Jonathha/free-claude-code";
 const APK_PREFIX = "/Jonathha/fcc-releases/releases/download/";
 export const PATH = "updates/home.json";
+export const INTERFACE_PATH = "updates/interface.json";
+export const CONTENT_PATHS = Object.freeze([PATH, INTERFACE_PATH]);
 export const MAX_FILE = 16 * 1024;
 export const base64url = value => btoa(String.fromCharCode(...new Uint8Array(value)))
   .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
@@ -42,21 +44,31 @@ const object = value => {
   assert(value && typeof value==="object" && !Array.isArray(value),400,"Objeto inválido.");
   return value;
 };
-export function parseData(bytes) {
+export function parseData(bytes,path=PATH) {
+  assert(CONTENT_PATHS.includes(path),400,"Tipo de recurso não suportado.");
   assert(bytes.length>0&&bytes.length<=MAX_FILE,400,"Arquivo acima do limite ou vazio.");
   // Reject BOM rather than changing bytes after calculating the published hash.
   assert(!(bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf),400,"Salve o JSON em UTF-8 sem BOM.");
-  let data, schemaToken;
+  let data, schemaToken, spacingToken;
   try {
     data=JSON.parse(dec.decode(bytes),(key,value,context)=>{
       if(key==="schema")schemaToken=context?.source;
+      if(key==="spacingDp")spacingToken=context?.source;
       return value;
     });
   }
   catch { throw new HttpError(400,"JSON ou UTF-8 inválido."); }
   object(data);
-  assert(Object.keys(data).every(k=>["schema","title","message","tone"].includes(k))&&data.schema===1&&schemaToken==="1",
-    400,"Formato de tela não suportado.");
+  assert(data.schema===1&&schemaToken==="1",400,"Formato de tela não suportado.");
+  if(path===INTERFACE_PATH){
+    assert(Object.keys(data).every(k=>["schema","welcome","spacingDp"].includes(k)),400,"Formato de interface não suportado.");
+    assert(typeof data.welcome==="string"&&!/[\r\n]/u.test(data.welcome),400,"Saudação inválida.");
+    string(data.welcome,1,80);
+    assert(typeof spacingToken==="string"&&/^[0-9]+$/.test(spacingToken),400,"Espaçamento inválido.");
+    int(data.spacingDp,12,24);
+    return data;
+  }
+  assert(Object.keys(data).every(k=>["schema","title","message","tone"].includes(k)),400,"Formato de tela não suportado.");
   assert(typeof data.title === "string" && !/[\r\n]/u.test(data.title),400,"Título de tela inválido.");
   string(data.title,1,80);
   string(data.message,1,600);
@@ -66,10 +78,11 @@ export function parseData(bytes) {
 export function contentInput(raw) {
   const body=object(raw);
   const commit=commitSha(body.commit);
-  assert(Array.isArray(body.paths)&&body.paths.length===1&&body.paths[0]===PATH,
-    400,"Selecione apenas updates/home.json, um arquivo de dados compatível.");
+  assert(Array.isArray(body.paths)&&body.paths.length>=1&&body.paths.length<=CONTENT_PATHS.length&&
+    new Set(body.paths).size===body.paths.length&&body.paths.every(path=>CONTENT_PATHS.includes(path)),
+    400,"Selecione arquivos de dados compatíveis, sem duplicatas.");
   assert(body.mode==="silent"||body.mode==="notice",400,"Modo inválido.");
-  return {...fields(body),commit,mode:body.mode,paths:[PATH]};
+  return {...fields(body),commit,mode:body.mode,paths:CONTENT_PATHS.filter(path=>body.paths.includes(path))};
 }
 export function fields(body) {
   object(body);
@@ -200,19 +213,24 @@ export async function github(env,path,fetcher=fetch) {
   assert(response.ok,response.status===404?404:502,"Não foi possível ler os dados do GitHub (HTTP "+response.status+").");
   return response.json();
 }
-export async function getSnapshot(env,commit,fetcher=fetch) {
+export async function getSnapshot(env,commit,fetcher=fetch,paths=[PATH]) {
+  assert(paths.length>=1&&paths.length<=CONTENT_PATHS.length&&new Set(paths).size===paths.length&&paths.every(path=>CONTENT_PATHS.includes(path)),400,"Arquivos incompatíveis.");
   // Require a commit from this repository and request the immutable version, never the current branch.
   const c=await github(env,"/commits/"+commitSha(commit),fetcher);
   assert(c.sha===commit,400,"Commit não encontrado neste repositório.");
-  const obj=await github(env,"/contents/"+PATH+"?ref="+commit,fetcher);
-  assert(obj.type==="file"&&obj.path===PATH&&obj.encoding==="base64"&&typeof obj.content==="string"&&
-    Number.isSafeInteger(obj.size)&&obj.size>0&&obj.size<=MAX_FILE&&obj.content.length<=MAX_FILE*2,
-    400,"Arquivo não suportado.");
-  let bytes;
-  try{bytes=from64(obj.content.replace(/\s+/g,""));}catch{throw new HttpError(400,"Arquivo inválido.");}
-  assert(bytes.length===obj.size,400,"Tamanho do arquivo divergente.");
-  parseData(bytes);
-  return {path:PATH,text:dec.decode(bytes),size:bytes.length,sha256:await digest(bytes)};
+  const snapshots=[];
+  for(const path of paths){
+    const obj=await github(env,"/contents/"+path+"?ref="+commit,fetcher);
+    assert(obj.type==="file"&&obj.path===path&&obj.encoding==="base64"&&typeof obj.content==="string"&&
+      Number.isSafeInteger(obj.size)&&obj.size>0&&obj.size<=MAX_FILE&&obj.content.length<=MAX_FILE*2,
+      400,"Arquivo não suportado.");
+    let bytes;
+    try{bytes=from64(obj.content.replace(/\s+/g,""));}catch{throw new HttpError(400,"Arquivo inválido.");}
+    assert(bytes.length===obj.size,400,"Tamanho do arquivo divergente.");
+    parseData(bytes,path);
+    snapshots.push({path,text:dec.decode(bytes),size:bytes.length,sha256:await digest(bytes)});
+  }
+  return snapshots;
 }
 const repositoryCache = new WeakMap();
 const LIST_CACHE_SIZE = 12;
@@ -275,7 +293,7 @@ async function readRepository(env,ref,base,fetcher,days=0) {
   if(base&&base!==commit)fetches.push(github(env,"/compare/"+base+"..."+commit,fetcher));
   const [tree,comp]=await Promise.all(fetches);
   return {commit,files:(tree.tree??[]).filter(x=>x.type==="blob").slice(0,3000)
-      .map(({path})=>({path,eligible:path===PATH})),
+      .map(({path})=>({path,eligible:CONTENT_PATHS.includes(path)})),
     changes:emptyBase?(tree.tree??[]).filter(x=>x.type==="blob").slice(0,3000).map(({path})=>({path,status:"added"})):(comp?.files??[]).slice(0,300).map(x=>({path:x.filename,status:x.status})),
     truncated:Boolean(tree.truncated||(tree.tree?.length??0)>3000||(comp?.files?.length??0)>=300)};
 }

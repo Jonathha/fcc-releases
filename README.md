@@ -94,10 +94,18 @@ certificado dos bytes do APK continua na compilação oficial e no Android.
 ## Revisão de conteúdo
 
 O painel compara commits GitHub e fixa o SHA escolhido no momento de salvar.
-A única superfície atualizável neste primeiro contrato é `updates/home.json`,
+O contrato legado (protocolo 1) distribui somente `updates/home.json`,
 dados estruturados com formato
 `{"schema":1,"title":"Novidades","message":"Texto do aviso","tone":"info"}`.
-`tone` é opcional: `neutral`, `info` ou `success`. Nenhum Kotlin, DEX, HTML,
+`tone` é opcional: `neutral`, `info` ou `success`. O protocolo 2 também aceita `updates/interface.json`, com
+`{"schema":1,"welcome":"Como posso ajudar?","spacingDp":16}`.
+O app interpreta a saudação e o espaçamento por componentes Compose nativos.
+Uma publicação pode incluir ambos os arquivos, capturados no mesmo commit e
+gravados numa única transação. O protocolo 2 oferece a última revisão de cada
+recurso para a versão-alvo: omitir um recurso numa publicação não o remove.
+Retirar a publicação mais recente de um recurso o remove do lote, sem reativar
+automaticamente uma revisão anterior. Clientes legados continuam recebendo
+somente home.json. Nenhum Kotlin, DEX, HTML,
 JavaScript ou biblioteca remota é executado. O D1 captura os bytes originais
 validados, o tamanho e o SHA-256. A remoção é lógica, com trilha de auditoria;
 o arquivo retirado passa a responder 404 pela API. O catálogo não lista retirados nem traz o link do APK; o app o recebe somente no manifesto assinado.

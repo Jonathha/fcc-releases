@@ -55,6 +55,11 @@ const fixture=(opts={})=>{
     }]});
     if(u.pathname.endsWith("/commits/main")||u.pathname.endsWith("/commits/"+SHA))return Response.json({sha:SHA,commit:{tree:{sha:TREE}}});
     if(u.pathname.endsWith("/git/trees/"+TREE))return Response.json({tree:[{path:"updates/home.json",type:"blob"},{path:"app/Plain.kt",type:"blob"}],truncated:false});
+    if(u.pathname.endsWith("/contents/updates/interface.json")){
+      assert.equal(u.search,"?ref="+SHA);
+      const data=opts.interfaceBytes??enc.encode('{"schema":1,"welcome":"Olá","spacingDp":20}');
+      return Response.json({type:"file",path:"updates/interface.json",encoding:"base64",content:Buffer.from(data).toString("base64"),size:data.length});
+    }
     if(u.pathname.endsWith("/contents/updates/home.json")){
       assert.equal(u.search,"?ref="+SHA);
       const data=opts.bytes??JSON_BYTES;
@@ -544,4 +549,49 @@ test("strong verifier remains compatible with optional additional Access protect
   const Cookie=response.headers.get("Set-Cookie").split(";")[0];
   assert.equal((await req("/api/admin/session",{Cookie})).status,401);
   assert.equal((await req("/api/admin/session",{Cookie,auth:true})).status,200);
+});
+
+test("protocol 2 publishes atomic resource batches, preserves omitted resources and isolates legacy clients",async()=>{
+  const {req,env}=fixture();
+  const publish=body=>req("/api/admin/releases",{method:"POST",auth:true,body:{...valid,...body}});
+  const bundle=async()=>await validatedManifest(await req("/api/v1/update?versionCode=132&protocol=2"));
+  const legacy=async()=>await validatedManifest(await req("/api/v1/update?versionCode=132"));
+  const first=await publish({paths:["updates/home.json","updates/interface.json"]});
+  assert.equal(first.status,201);
+  const {revision}=await first.json();
+  const initial=await bundle();
+  assert.equal(initial.schema,2);
+  assert.equal(initial.content.files.length,2);
+  assert.ok(initial.content.files.every(f=>f.revision===revision));
+  for(const file of initial.content.files){
+    const resp=await req(file.url);
+    assert.equal(resp.status,200);
+    const bytes=new Uint8Array(await resp.arrayBuffer());
+    assert.equal(bytes.length,file.size);
+    assert.equal(await digest(bytes),file.sha256);
+  }
+  assert.deepEqual((await legacy()).content.files.map(f=>f.path),["updates/home.json"]);
+  const next=await publish({paths:["updates/interface.json"],title:"Layout"});
+  assert.equal(next.status,201);
+  const newer=(await next.json()).revision;
+  assert.deepEqual((await bundle()).content.files.map(f=>[f.path,f.revision]),[["updates/home.json",revision],["updates/interface.json",newer]]);
+  assert.equal((await legacy()).content.revision,revision);
+  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=141&protocol=2"))).content,null);
+  assert.equal((await req("/api/admin/releases/"+newer,{method:"DELETE",auth:true})).status,200);
+  const removed=await bundle();
+  assert.equal(removed.content.revision,newer);
+  assert.deepEqual(removed.content.files.map(f=>f.path),["updates/home.json"]);
+  assert.equal((await req("/api/admin/releases/"+revision,{method:"DELETE",auth:true})).status,200);
+  assert.deepEqual((await bundle()).content.files,[]);
+  assert.equal((await legacy()).content,null);
+  assert.equal((await publish({paths:["updates/interface.json","updates/interface.json"]})).status,400);
+  assert.equal((await publish({paths:["updates/unknown.json"]})).status,400);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM releases").first()).n,2);
+});
+
+test("invalid second resource cannot leave a partial release in D1",async()=>{
+  const {req,env}=fixture({interfaceBytes:enc.encode('{"schema":1,"welcome":"Oi","spacingDp":999}')});
+  assert.equal((await req("/api/admin/releases",{method:"POST",auth:true,body:{...valid,paths:["updates/home.json","updates/interface.json"]}})).status,400);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM releases").first()).n,0);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM release_files").first()).n,0);
 });

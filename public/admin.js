@@ -350,7 +350,7 @@ function renderRepo() {
   if (!needle && scope === 'compatible' && !repository.files.some(file => file.eligible)) {
     const message = repository.truncated
       ? 'Nenhum arquivo compatível foi encontrado na parte consultada deste commit.'
-      : 'Este commit ainda não contém updates/home.json, o arquivo compatível com a revisão remota.';
+      : 'Este commit ainda não contém recursos compatíveis com revisão remota.';
     rows.unshift(el('p', message, 'empty repo-hint'));
   }
   if (repository.truncated) rows.push(el('p', 'O GitHub retornou uma lista parcial. Podem existir outras alterações.', 'empty'));
