@@ -170,7 +170,10 @@ export async function github(env,path,fetcher=fetch) {
   // Revocations/reinstallations may invalidate a cached token before expiration.
   // Drop it without repeating an API request in the same user action.
   if(withApp&&response.status===401&&appTokenCache?.token===token)appTokenCache=undefined;
-  assert(response.ok,response.status===404?404:502,"Não foi possível ler os dados do GitHub.");
+  if (response.status === 429 || (response.status === 403 && (response.headers.get("x-ratelimit-remaining")==="0" || response.headers.has("Retry-After")))) {
+    throw new HttpError(429,"O GitHub limitou temporariamente as consultas. Tente novamente mais tarde.");
+  }
+  assert(response.ok,response.status===404?404:502,"Não foi possível ler os dados do GitHub (HTTP "+response.status+").");
   return response.json();
 }
 export async function getSnapshot(env,commit,fetcher=fetch) {
