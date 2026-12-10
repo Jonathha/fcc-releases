@@ -4,6 +4,9 @@ compatibility_date = "2026-12-01"
 compatibility_flags = ["fetch_redirect_error"]
 keep_vars = true
 
+[vars]
+GITHUB_CONNECT_ORIGIN = "https://fcc-releases.jogonesteterp.workers.dev"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"

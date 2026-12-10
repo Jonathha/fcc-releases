@@ -30,7 +30,7 @@
      <div class="section-heading"><div><p class="eyebrow">Painel de distribuição</p><h1 tabindex="-1">Visão geral</h1><p class="lede">Publique uma revisão ou distribua um novo APK.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
      <div class="metrics" id="metrics" aria-label="Contagem de atualizações" aria-busy="true"></div>
      <section class="card stack" aria-labelledby="recent-title"><div class="section-heading compact"><div><h2 id="recent-title">Atividade recente</h2><p class="muted">Publicações e retiradas neste painel.</p></div><a class="quiet-link" href="#atualizacoes">Ver tudo</a></div><div id="recent-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div></section>
-     <section class="card stack overview-repo" aria-labelledby="overview-repo-title"><div class="section-heading compact"><div><h2 id="overview-repo-title">Estado do repositório</h2><p id="overview-repo" class="muted" aria-live="polite">Consultando a revisão mais recente…</p></div><a href="#arquivos" class="quiet-link">Ver arquivos</a></div></section>
+     <section class="card stack overview-repo" aria-labelledby="overview-repo-title"><div class="section-heading compact"><div><h2 id="overview-repo-title">Estado do repositório</h2><p id="overview-repo" class="muted" aria-live="polite">Abra a aba Arquivos para conferir a revisão mais recente.</p></div><a href="#arquivos" class="quiet-link">Ver arquivos</a></div></section>
    </section>
    <section id="atualizacoes" class="panel" hidden>
      <div class="section-heading"><div><p class="eyebrow">Publicação</p><h1 tabindex="-1">Atualizações</h1><p class="lede">Revise e controle o que está no ar.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
@@ -48,12 +48,33 @@
        <p class="hint muted" id="repo-commit" aria-live="polite">Abra os arquivos da branch ou compare dois commits.</p>
        <label class="filter-label">Filtrar arquivos<input id="repo-search" type="search" placeholder="Ex.: updates/" autocomplete="off"></label>
        <div id="repo-list" class="file-list" aria-busy="false"></div>
-       <div class="form-actions"><span id="selection-count" class="muted" aria-live="polite">Nenhum arquivo selecionado</span><a href="#nova" class="button primary">Usar na atualização</a></div>
+       <a class="quiet-link" href="#configuracao">Configurar conexão com o GitHub</a>
+        <div class="form-actions"><span id="selection-count" class="muted" aria-live="polite">Nenhum arquivo selecionado</span><a href="#nova" class="button primary">Usar na atualização</a></div>
      </div>
    </section>
    <section id="configuracao" class="panel" hidden>
      <div class="section-heading"><div><p class="eyebrow">Integração</p><h1 tabindex="-1">Configuração</h1><p class="lede">Confira a origem dos arquivos e o acesso ao painel.</p></div></div>
-     <div class="card stack"><h2>GitHub</h2><dl class="config-list"><div><dt>Repositório do app</dt><dd><a href="https://github.com/Jonathha/free-claude-code" rel="noopener noreferrer">Jonathha/free-claude-code</a></dd></div><div><dt>Arquivo publicado</dt><dd>Um commit fixo, sem seguir mudanças futuras da branch.</dd></div><div><dt>Revisão remota</dt><dd>Somente os arquivos em <code>updates/</code> compatíveis com o app.</dd></div></dl><a class="button secondary" href="#arquivos">Conferir arquivos</a></div>
+     <section class="card stack" aria-labelledby="github-title">
+        <div class="section-heading compact">
+          <div><h2 id="github-title">GitHub</h2><p class="muted">Leitura de arquivos e commits do repositório do app.</p></div>
+          <span id="github-badge" class="badge neutral">Não verificado</span>
+        </div>
+        <p id="github-status" class="hint" role="status">A conexão é configurada pelo painel.</p>
+        <div class="github-actions">
+          <form id="github-connect" method="post" action="https://github.com/settings/apps/new" hidden>
+            <input type="hidden" name="manifest">
+            <button class="button primary" type="button" id="github-start">Conectar GitHub</button>
+          </form>
+          <a class="button primary" id="github-install" href="#" rel="noreferrer" hidden>Instalar no GitHub</a>
+          <button class="button secondary" type="button" id="github-verify" hidden>Verificar conexão</button>
+          <a class="button secondary" href="#arquivos">Conferir arquivos</a>
+        </div>
+        <dl class="config-list">
+          <div><dt>Repositório do app</dt><dd><a href="https://github.com/Jonathha/free-claude-code" rel="noopener noreferrer">Jonathha/free-claude-code</a></dd></div>
+          <div><dt>Permissão</dt><dd>Somente leitura. O painel não altera código no GitHub.</dd></div>
+          <div><dt>Arquivo publicado</dt><dd>Um commit fixo e somente arquivos compatíveis.</dd></div>
+        </dl>
+      </section>
      <div class="card stack"><h2>Acesso</h2><p class="muted">O painel e as ações de publicação exigem acesso de administrador. A página de notas e histórico é pública.</p><button id="signout" class="button secondary" type="button" disabled>Sair do painel</button></div>
    </section>
    <section id="nova" class="panel" hidden>

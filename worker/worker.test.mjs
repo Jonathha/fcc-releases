@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
+import {createPrivateKey} from "node:crypto";
 import {makeHandler} from "./index.mjs";
 import {base64url,dec,digest,enc,from64,parseData} from "./policy.mjs";
 
@@ -9,7 +10,7 @@ const SHA="a".repeat(40), TREE="b".repeat(40), SIGNER="c".repeat(64);
 const ADMIN="owner@example.test", TEAM="https://fcc-test.cloudflareaccess.com", AUD="test-fcc-releases-admin", SITE="https://fcc-releases.example.test";
 const JSON_BYTES=enc.encode(JSON.stringify({schema:1,title:"Bem-vindo!",message:"Um aviso de teste.",tone:"info"}));
 const CI_TOKEN="test-token-for-isolated-deployment-only";
-const migration=["0001_releases.sql","0002_admin_sessions.sql","0003_admin_accounts.sql"].map(x=>
+const migration=["0001_releases.sql","0002_admin_sessions.sql","0003_admin_accounts.sql","0004_github_connection.sql"].map(x=>
   readFileSync(new URL("../migrations/"+x,import.meta.url),"utf8")).join("\n");
 const keys=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
 const access=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
@@ -46,6 +47,8 @@ const fixture=(opts={})=>{
     assert.equal(init.redirect,"error");
     const u=new URL(url);
     assert.equal(u.origin,"https://api.github.com");
+    const override=await opts.github?.(u,init);
+    if(override)return override;
     if(u.pathname.endsWith("/commits/main")||u.pathname.endsWith("/commits/"+SHA))return Response.json({sha:SHA,commit:{tree:{sha:TREE}}});
     if(u.pathname.endsWith("/git/trees/"+TREE))return Response.json({tree:[{path:"updates/home.json",type:"blob"},{path:"app/Plain.kt",type:"blob"}],truncated:false});
     if(u.pathname.endsWith("/contents/updates/home.json")){
@@ -326,4 +329,82 @@ test("Access logout returns the official same-origin logout path",async()=>{
   assert.deepEqual(await reply.json(),{ok:true,redirect:"/cdn-cgi/access/logout"});
   assert.equal((await req("/api/admin/logout",{method:"POST",auth:true,origin:"https://evil.test"})).status,403);
   assert.equal((await req("/api/admin/logout",{method:"POST"})).status,401);
+});
+
+test("connects an owner-created read-only GitHub App from Settings and keeps the key encrypted",async()=>{
+  let installed=false, exchanged=0;
+  const permissions={contents:"read",metadata:"read"};
+  const privateKey=createPrivateKey({key:await crypto.subtle.exportKey("jwk",access.privateKey),format:"jwk"}).export({type:"pkcs1",format:"pem"});
+  const {req,env,calls}=fixture({github:(u,init)=>{
+    if(u.pathname==="/app-manifests/code1234abcd/conversions") {
+      assert.equal(init.method,"POST");
+      exchanged++;
+      return Response.json({id:519,slug:"fcc-reader",owner:{login:"Jonathha"},permissions,events:[],pem:privateKey},{status:201});
+    }
+    if(u.pathname==="/repos/Jonathha/free-claude-code/installation")return Response.json(
+      installed?{id:17,account:{login:"Jonathha"},suspended_at:null}:{},{status:installed?200:404});
+    if(u.pathname==="/app/installations/17/access_tokens"){
+      assert.deepEqual(JSON.parse(init.body),{repositories:["free-claude-code"],permissions:{contents:"read"}});
+      return Response.json({token:"fixture-token-scope-17",expires_at:new Date(Date.now()+3600000).toISOString(),permissions,
+        repositories:[{full_name:"Jonathha/free-claude-code"}]});
+    }
+    if(u.pathname.startsWith("/repos/"))assert.equal(init.headers.Authorization,"Bearer fixture-token-scope-17");
+  }});
+  env.GITHUB_CONNECT_ORIGIN=SITE;
+  env.GITHUB_CONNECTION_KEY=base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const get=()=>req("/api/admin/github",{auth:true});
+  const post=(path,body,more={})=>req("/api/admin/github/"+path,{method:"POST",auth:true,body,...more});
+  assert.equal((await req("/api/admin/github")).status,401);
+  assert.equal((await post("start",undefined,{origin:"https://external.invalid"})).status,403);
+  assert.equal((await (await get()).json()).state,"disconnected");
+  const started=await post("start");
+  assert.equal(started.status,200);
+  const data=await started.json();
+  assert.equal(new URL(data.action).origin,"https://github.com");
+  assert.deepEqual(data.manifest.default_permissions,{contents:"read"});
+  assert.equal(data.manifest.public,false);
+  assert.equal(data.manifest.hook_attributes.active,false);
+  assert.equal(data.manifest.redirect_url,SITE+"/github-return/");
+  const state=new URL(data.action).searchParams.get("state");
+  const code="code1234abcd";
+  assert.equal((await post("finish",{state:"x".repeat(43),code})).status,403);
+  assert.equal(exchanged,0);
+  const completed=await post("finish",{state,code});
+  assert.equal(completed.status,200);
+  assert.deepEqual(await completed.json(),{installUrl:"https://github.com/apps/fcc-reader/installations/new"});
+  const saved=await env.DB.prepare("SELECT * FROM github_connection").first();
+  assert.equal(saved.app_id,"519");
+  assert.ok(!saved.encrypted_key.includes("PRIVATE KEY"));
+  assert.ok(!JSON.stringify(saved).includes('"d":'));
+  assert.equal((await post("finish",{state,code})).status,409);
+  assert.equal(exchanged,1);
+  assert.equal((await (await get()).json()).state,"install");
+  assert.equal((await post("verify")).status,502);
+  installed=true;
+  const verified=await post("verify");
+  assert.equal(verified.status,200);
+  assert.equal((await verified.json()).commit,SHA);
+  assert.equal((await (await get()).json()).state,"verified");
+  const listing=await req("/api/admin/repository",{auth:true});
+  assert.equal(listing.status,200);
+  assert.equal((await listing.json()).files.length,2);
+  assert.ok(calls.some(path=>path.endsWith("/git/trees/"+TREE+"?recursive=1")));
+});
+
+test("shares concurrent file listings and respects an upstream retry window",async()=>{
+  const a=fixture();
+  const list=()=>a.req("/api/admin/repository",{auth:true});
+  const [one,two]=await Promise.all([list(),list()]);
+  assert.deepEqual(await one.json(),await two.json());
+  assert.equal(a.calls.filter(path=>path.includes("api.github.com")).length,2);
+  assert.equal((await list()).status,200);
+  assert.equal(a.calls.filter(path=>path.includes("api.github.com")).length,2);
+  const b=fixture({github:u=>u.pathname.endsWith("/commits/main")
+    ? new Response(null,{status:429,headers:{"Retry-After":"120"}}):null});
+  for(let n=0;n<2;n++){
+    const res=await b.req("/api/admin/repository",{auth:true});
+    assert.equal(res.status,429);
+    assert.ok(Number(res.headers.get("Retry-After"))>=119);
+  }
+  assert.equal(b.calls.filter(path=>path.endsWith("/commits/main")).length,1);
 });

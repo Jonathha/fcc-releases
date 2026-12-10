@@ -1,5 +1,5 @@
 export class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, retryAfter) { super(message); this.status = status; this.retryAfter = retryAfter; }
 }
 
 export const assert = (ok, status, message) => {
@@ -8,7 +8,7 @@ export const assert = (ok, status, message) => {
 
 export const enc = new TextEncoder();
 export const dec = new TextDecoder("utf-8", {fatal:true});
-const REPO = "Jonathha/free-claude-code";
+export const REPO = "Jonathha/free-claude-code";
 const APK_PREFIX = "/Jonathha/fcc-releases/releases/download/";
 export const PATH = "updates/home.json";
 export const MAX_FILE = 16 * 1024;
@@ -171,7 +171,10 @@ export async function github(env,path,fetcher=fetch) {
   // Drop it without repeating an API request in the same user action.
   if(withApp&&response.status===401&&appTokenCache?.token===token)appTokenCache=undefined;
   if (response.status === 429 || (response.status === 403 && (response.headers.get("x-ratelimit-remaining")==="0" || response.headers.has("Retry-After")))) {
-    throw new HttpError(429,"O GitHub limitou temporariamente as consultas. Tente novamente mais tarde.");
+    const retry=Number(response.headers.get("Retry-After"))||0;
+    const reset=response.headers.get("x-ratelimit-remaining")==="0"
+      ? Math.ceil((Number(response.headers.get("x-ratelimit-reset"))||0)-Date.now()/1000):0;
+    throw new HttpError(429,"O GitHub limitou temporariamente as consultas. Tente novamente mais tarde.",Math.min(86400,Math.max(60,retry,reset)));
   }
   assert(response.ok,response.status===404?404:502,"Não foi possível ler os dados do GitHub (HTTP "+response.status+").");
   return response.json();
@@ -190,10 +193,49 @@ export async function getSnapshot(env,commit,fetcher=fetch) {
   parseData(bytes);
   return {path:PATH,text:dec.decode(bytes),size:bytes.length,sha256:await digest(bytes)};
 }
+const repositoryCache = new WeakMap();
+const LIST_CACHE_SIZE = 12;
+
 export async function repository(env,params,fetcher=fetch) {
   const ref=params.get("ref")??"main", base=params.get("base");
   if(ref!=="main")commitSha(ref);
   if(base!==null)commitSha(base);
+  // This display cache never affects publication from a frozen commit.
+  const scope=await digest(enc.encode(JSON.stringify([
+    env.GITHUB_APP_ID??null,env.GITHUB_APP_PRIVATE_JWK??null,env.GITHUB_READ_TOKEN??null,
+  ])));
+  let cache=repositoryCache.get(fetcher);
+  if(!cache){cache={entries:new Map(),limited:new Map()};repositoryCache.set(fetcher,cache);}
+  const k=scope+":"+ref+":"+(base??"");
+  const hit=cache.entries.get(k);
+  if(hit && (hit.pending || hit.until>Date.now()))return hit.promise;
+  if(hit)cache.entries.delete(k);
+  const wait=Math.ceil(((cache.limited.get(scope)??0)-Date.now())/1000);
+  if(wait>0)throw new HttpError(429,"O GitHub limitou temporariamente as consultas. Aguarde antes de tentar novamente.",wait);
+  cache.limited.delete(scope);
+  if(cache.entries.size>=LIST_CACHE_SIZE) {
+    const old=[...cache.entries].find(([,value])=>!value.pending)?.[0];
+    if(old===undefined)throw new HttpError(503,"Muitas consultas ao GitHub em andamento. Tente novamente.");
+    cache.entries.delete(old);
+  }
+  const entry={pending:true,until:0,promise:null};
+  entry.promise=readRepository(env,ref,base,fetcher).then(result=>{
+    entry.pending=false;
+    entry.until=Date.now()+(ref==="main"?30_000:180_000);
+    return result;
+  },error=>{
+    cache.entries.delete(k);
+    if(error instanceof HttpError && error.status===429){
+      if(cache.limited.size>=LIST_CACHE_SIZE)cache.limited.delete(cache.limited.keys().next().value);
+      cache.limited.set(scope,Date.now()+1000*(error.retryAfter??60));
+    }
+    throw error;
+  });
+  cache.entries.set(k,entry);
+  return entry.promise;
+}
+
+async function readRepository(env,ref,base,fetcher) {
   const c=await github(env,"/commits/"+ref,fetcher);
   const commit=commitSha(c.sha);
   const treeSha=commitSha(c.commit?.tree?.sha);

@@ -46,7 +46,15 @@ fica no GitHub Releases. Nada é publicado apenas por fazer push no app.
   exclusivo para manifestos; embuta no APK só a chave pública correspondente).
   `APK_PUBLISHER_TOKEN` (token aleatório exclusivo da Action de APK, 32
   caracteres no mínimo; não é o token do GitHub).
-- **GitHub opcional:** por padrão a API lê somente o repo público
+- **Conexão pelo painel:** aplique também `0004_github_connection.sql` e configure
+  o Secret `GITHUB_CONNECTION_KEY`, de 32 bytes aleatórios codificados em
+  Base64URL sem preenchimento (43 caracteres). Não reutilize a chave de
+  manifesto ou a de APK. Em **Configuração → GitHub**, use **Conectar GitHub**,
+  registre o app privado, instale selecionando somente o repositório abaixo e
+  clique em **Verificar conexão**. A chave do GitHub App fica criptografada no D1;
+  a chave usada para cifrar esse registro fica nos Secrets do Worker. Revogue
+  a instalação nas configurações do GitHub caso queira retirar o acesso.
+- **GitHub (configuração manual opcional):** sem uma conexão ativa, a API lê somente o repo público
   `Jonathha/free-claude-code`. Para autenticar essa leitura, crie um GitHub App
   com permissão de repositório **Contents: Read-only** (e Metadata de leitura,
   que é padrão), sem eventos e sem webhook, e instale selecionando só esse

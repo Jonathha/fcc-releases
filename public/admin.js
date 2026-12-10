@@ -19,6 +19,7 @@ let authorized = false;
 let actionInFlight = false;
 let releaseRequest = 0;
 let activePage = '';
+let githubStateLoaded = false;
 
 function returnIfSignedOut(error) {
   if (error?.status !== 401) return false;
@@ -59,6 +60,7 @@ function route() {
   activePage = next;
   if (next === 'arquivos' && authorized && !repository.requested) loadRepo();
   if (next === 'nova') renderSelection();
+  if (next === 'configuracao' && authorized && !githubStateLoaded) loadGitHubConnection();
 }
 window.addEventListener('hashchange', route);
 
@@ -291,7 +293,7 @@ function renderRepo() {
 }
 
 async function loadRepo() {
-  if (!authorized) return;
+  if (!authorized || repository.loading) return;
   const head = $('#repo-head').value.trim();
   const base = $('#repo-base').value.trim();
   if (!head) {
@@ -307,7 +309,7 @@ async function loadRepo() {
   status.textContent = 'Consultando o GitHub…';
   overview.textContent = status.textContent;
   $('#reload-repo').disabled = true;
-  table.replaceChildren();
+  if (!repository.commit) table.replaceChildren();
   table.setAttribute('aria-busy', 'true');
   try {
     const query = new URLSearchParams({ ref: head });
@@ -328,9 +330,9 @@ async function loadRepo() {
     overview.textContent = current + (base ? changeText : ' · Ainda não há uma revisão base para comparar.');
   } catch (error) {
     if (req !== repository.id || returnIfSignedOut(error)) return;
-    repository.commit = '';
-    status.textContent = error.message;
-    overview.textContent = error.message;
+    const last = repository.commit ? ` Mostrando a última consulta: ${repository.commit.slice(0, 12)}.` : '';
+    status.textContent = error.message + last;
+    overview.textContent = status.textContent;
   } finally {
     if (req === repository.id) {
       repository.loading = false;
@@ -502,6 +504,95 @@ $('#signout').addEventListener('click', async () => {
   }
 });
 
+const git = {
+  badge: $('#github-badge'),
+  status: $('#github-status'),
+  form: $('#github-connect'),
+  start: $('#github-start'),
+  install: $('#github-install'),
+  verify: $('#github-verify'),
+};
+const githubPost = pathname => api('/api/admin/github/' + pathname, { method: 'POST' });
+
+function applyGitHubConnection(data) {
+  const link = typeof data?.installUrl === 'string'
+    && /^https:\/\/github\.com\/apps\/[a-z0-9][a-z0-9-]{0,99}\/installations\/new$/.test(data.installUrl)
+    ? data.installUrl : null;
+  git.form.hidden = data.state !== 'disconnected';
+  git.install.hidden = !link || data.state === 'verified';
+  if (link) git.install.href = link;
+  git.verify.hidden = !['configured', 'install', 'verified'].includes(data.state);
+  git.badge.classList.toggle('good', data.state === 'verified');
+  git.badge.textContent = ({
+    unavailable: 'Não habilitado', disconnected: 'Desconectado', install: 'Falta instalar',
+    configured: 'A verificar', verified: 'Verificado',
+  })[data.state] || 'Não verificado';
+  git.status.textContent = ({
+    unavailable: 'A integração ainda não foi habilitada no Worker. A leitura pública continua sujeita aos limites do GitHub.',
+    disconnected: 'Conecte sua conta e instale somente no repositório free-claude-code.',
+    install: 'No GitHub, escolha somente o repositório free-claude-code. Depois, volte e verifique a conexão.',
+    configured: 'Existe uma credencial configurada. Verifique se o painel consegue ler o repositório.',
+    verified: 'Leitura do repositório confirmada na última verificação.',
+  })[data.state] || 'A conexão não pôde ser verificada.';
+  if (data.state === 'verified' && Number.isInteger(data.verifiedAt)) {
+    git.status.textContent += ' ' + new Date(data.verifiedAt * 1000).toLocaleString('pt-BR') + '.';
+  }
+}
+
+async function loadGitHubConnection() {
+  if (!authorized || githubStateLoaded) return;
+  githubStateLoaded = true;
+  git.status.textContent = 'Consultando a integração…';
+  try {
+    applyGitHubConnection(await api('/api/admin/github'));
+  } catch (error) {
+    githubStateLoaded = false;
+    if (!returnIfSignedOut(error)) git.status.textContent = error.message;
+  }
+}
+
+git.start.addEventListener('click', async () => {
+  if (!authorized || git.start.disabled) return;
+  git.start.disabled = true;
+  git.status.textContent = 'Preparando autorização de leitura…';
+  try {
+    const data = await githubPost('start');
+    if (!/^https:\/\/github\.com\/settings\/apps\/new\?state=[A-Za-z0-9_-]{43}$/.test(data?.action) || !data.manifest) {
+      throw new Error('A autorização do GitHub não foi confirmada.');
+    }
+    git.form.action = data.action;
+    git.form.elements.manifest.value = JSON.stringify(data.manifest);
+    git.form.requestSubmit();
+  } catch (error) {
+    if (!returnIfSignedOut(error)) git.status.textContent = error.message;
+  } finally {
+    git.start.disabled = false;
+  }
+});
+
+git.verify.addEventListener('click', async () => {
+  if (!authorized || git.verify.disabled) return;
+  git.verify.disabled = true;
+  git.status.textContent = 'Testando a leitura no GitHub…';
+  try {
+    const result = await githubPost('verify');
+    if (!/^[a-f0-9]{40}$/.test(result?.commit)) throw new Error('O GitHub não confirmou a leitura.');
+    const installUrl = git.install.getAttribute('href');
+    applyGitHubConnection({ state: 'verified', verifiedAt: result.verifiedAt, installUrl });
+    git.status.textContent += ' Commit ' + result.commit.slice(0, 12) + '.';
+    repository.requested = false;
+  } catch (error) {
+    if (!returnIfSignedOut(error)) {
+      git.badge.classList.remove('good');
+      git.badge.textContent = 'Não verificado';
+      git.install.hidden = git.install.getAttribute('href') === '#';
+      git.status.textContent = error.message;
+    }
+  } finally {
+    git.verify.disabled = false;
+  }
+});
+
 async function init() {
   route();
   setKind();
@@ -519,7 +610,8 @@ async function init() {
     await loadReleases();
     const history = releases.rows?.find(row => !row.removedAt && /^[a-f0-9]{40}$/.test(row.commit));
     if (history && !$('#repo-base').value && !repository.requested) $('#repo-base').value = history.commit;
-    if (!repository.requested) loadRepo();
+    if (activePage === 'arquivos' && !repository.requested) loadRepo();
+    if (activePage === 'configuracao' && !githubStateLoaded) loadGitHubConnection();
   } catch (error) {
     if (returnIfSignedOut(error)) return;
     releases.error = error.message;

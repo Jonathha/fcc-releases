@@ -1,4 +1,5 @@
 import {admin} from "./auth.mjs";
+import {connectedGitHubEnv,finishGitHubConnect,githubConnectionStatus,startGitHubConnect,verifyGitHubConnect} from "./github-connect.mjs";
 import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
 import {HttpError,apkInput,assert,base64url,boundedBody,contentInput,enc,getSnapshot,queryInt,repository,sameOrigin,verifySecret} from "./policy.mjs";
 import {adminList,existingPublication,publicationKey,publicList,publicUpdate,publishApk,publishContent,readFile,retract,saveBuiltApk} from "./store.mjs";
@@ -65,7 +66,18 @@ export function makeHandler(fetcher=fetch) {
           if(localAuth)return json({ok:true,redirect:"/admin/login/"},200,{"Set-Cookie":await logout(req,env)});
           return json({ok:true,redirect:"/cdn-cgi/access/logout"});
         }
-        if(p==="/api/admin/repository"){if(m!=="GET")throw method();return json(await repository(env,u.searchParams,fetcher));}
+        if(p==="/api/admin/github"){
+          if(m==="GET")return json(await githubConnectionStatus(env));
+          throw method();
+        }
+        if(p==="/api/admin/github/start" || p==="/api/admin/github/finish" || p==="/api/admin/github/verify"){
+          if(m!=="POST")throw method();
+          sameOrigin(req);
+          if(p.endsWith("/start"))return json(await startGitHubConnect(env,email,u.origin));
+          if(p.endsWith("/finish"))return json(await finishGitHubConnect(env,email,await boundedBody(req,1024),fetcher));
+          return json(await verifyGitHubConnect(env,fetcher));
+        }
+        if(p==="/api/admin/repository"){if(m!=="GET")throw method();return json(await repository(await connectedGitHubEnv(env),u.searchParams,fetcher));}
         if(p==="/api/admin/releases"){
           if(m==="GET")return json(await adminList(env.DB,cursor(u.searchParams,"before"),cursor(u.searchParams,"buildBefore")));
           if(m!=="POST")throw method();
@@ -77,7 +89,7 @@ export function makeHandler(fetcher=fetch) {
           const key=await publicationKey({...dto,kind:"content"},email,body.requestId);
           const previous=await existingPublication(env.DB,key);
           if(previous)return json({revision:previous.revision},201);
-          const snapshot=await getSnapshot(env,dto.commit,fetcher);
+          const snapshot=await getSnapshot(await connectedGitHubEnv(env),dto.commit,fetcher);
           return json(await publishContent(env.DB,dto,snapshot,email,key),201);
         }
         const deleteMatch=/^\/api\/admin\/releases\/([0-9]+)$/.exec(p);
@@ -122,10 +134,11 @@ export function makeHandler(fetcher=fetch) {
       const headers=new Headers(result.headers);
       for(const [k,v] of Object.entries(RESPONSE_HEADERS))headers.set(k,v);
       // Never store a protected admin response in browser/CDN history caches.
-      if(adminPath(p))headers.set("Cache-Control","no-store");
+      if(adminPath(p)||p==="/github-return/")headers.set("Cache-Control","no-store");
+      if(p==="/admin/"||p==="/admin/index.html")headers.set("Content-Security-Policy",RESPONSE_HEADERS["Content-Security-Policy"].replace("form-action 'self'","form-action 'self' https://github.com"));
       return new Response(result.body,{status:result.status,statusText:result.statusText,headers});
     }catch(e){
-      if(e instanceof HttpError)return json({error:e.message},e.status,e.status===429?{"Retry-After":"60"}:{});
+      if(e instanceof HttpError)return json({error:e.message},e.status,e.status===429?{"Retry-After":String(e.retryAfter??60)}:{});
       // No provider responses, credentials, SQL, or request details in errors/logs.
       return json({error:"Serviço temporariamente indisponível."},503);
     }

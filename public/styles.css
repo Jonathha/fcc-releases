@@ -322,3 +322,8 @@ dialog[open]{animation:dialog-in .17s ease-out}
   .catalog .panel-link{padding:.25rem .6rem}
 }
 @media(prefers-reduced-motion:reduce){dialog[open]{animation:none}}
+
+.github-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.55rem}
+.github-actions form{margin:0}
+.github-actions [hidden],#github-install[hidden]{display:none!important}
+@media(max-width:540px){.github-actions>*{flex:1 1 100%}.github-actions form>.button{width:100%}}
