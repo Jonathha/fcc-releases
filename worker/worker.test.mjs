@@ -408,3 +408,31 @@ test("shares concurrent file listings and respects an upstream retry window",asy
   }
   assert.equal(b.calls.filter(path=>path.endsWith("/commits/main")).length,1);
 });
+
+
+test("repository date filter compares the frozen commit with the commit before the interval",async()=>{
+  const {repository}=await import("./policy.mjs");
+  const previous="c".repeat(40), requests=[];
+  const fetcher=async(url)=>{
+    const u=new URL(url); requests.push(u);
+    if(u.pathname.endsWith("/commits/main"))return Response.json({sha:SHA,commit:{tree:{sha:TREE}}});
+    if(u.pathname.endsWith("/commits")){
+      assert.equal(u.searchParams.get("sha"),SHA);
+      assert.equal(u.searchParams.get("per_page"),"1");
+      assert.ok(Math.abs(Date.parse(u.searchParams.get("until"))-(Date.now()-7*86400000))<5000);
+      return Response.json([{sha:previous}]);
+    }
+    if(u.pathname.endsWith("/git/trees/"+TREE))return Response.json({tree:[{path:"updates/home.json",type:"blob"},{path:"app/Plain.kt",type:"blob"}]});
+    if(u.pathname.endsWith("/compare/"+previous+"..."+SHA))return Response.json({files:[{filename:"app/Plain.kt",status:"modified"}]});
+    throw Error("Unexpected GitHub request");
+  };
+  const params=new URLSearchParams({days:"7"});
+  const result=await repository({},params,fetcher);
+  assert.equal(result.commit,SHA);
+  assert.deepEqual(result.changes,[{path:"app/Plain.kt",status:"modified"}]);
+  assert.equal(result.files.find(file=>file.path==="app/Plain.kt").eligible,false);
+  await repository({},params,fetcher);
+  assert.equal(requests.length,4);
+  await assert.rejects(repository({},new URLSearchParams({days:"2"}),fetcher),/Período inválido/);
+  await assert.rejects(repository({},new URLSearchParams({days:"7",base:previous}),fetcher),/Escolha um período/);
+});

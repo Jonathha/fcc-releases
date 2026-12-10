@@ -41,15 +41,31 @@
      </section>
    </section>
    <section id="arquivos" class="panel" hidden>
-     <div class="section-heading"><div><p class="eyebrow">GitHub</p><h1 tabindex="-1">Arquivos</h1><p class="lede">Consulte os arquivos de um commit. Nada é publicado por aqui.</p></div></div>
+     <div class="section-heading"><div><p class="eyebrow">GitHub</p><h1 tabindex="-1">Arquivos</h1><p class="lede">Selecione arquivos de um commit e confira a lista antes de publicar.</p></div></div>
      <div class="card stack" id="repo-browser">
        <div class="section-heading compact"><div><h2>Repositório do app</h2><p class="muted"><code>Jonathha/free-claude-code</code></p></div><button class="button secondary" type="button" id="reload-repo">Atualizar lista</button></div>
        <div class="form-grid"><label>Commit ou main<input id="repo-head" type="text" value="main" maxlength="40" spellcheck="false"></label><label>Comparar com (opcional)<input id="repo-base" type="text" maxlength="40" spellcheck="false" placeholder="SHA do commit de base"></label></div>
        <p class="hint muted" id="repo-commit" aria-live="polite">Abra os arquivos da branch ou compare dois commits.</p>
-       <label class="filter-label">Filtrar arquivos<input id="repo-search" type="search" placeholder="Ex.: updates/" autocomplete="off"></label>
+       <div class="repo-toolbar">
+         <label class="filter-label">Buscar arquivos<input id="repo-search" type="search" placeholder="Nome ou caminho" autocomplete="off"></label>
+         <div class="repo-filters">
+           <label>Período<select id="repo-days"><option value="0">Todo o histórico</option><option value="1">Últimas 24 horas</option><option value="3">Últimos 3 dias</option><option value="7">Últimos 7 dias</option><option value="30">Últimos 30 dias</option></select></label>
+           <label>Mostrar<select id="repo-filter"><option value="all">Todos os arquivos</option><option value="changed">Alterados</option><option value="compatible">Compatíveis com revisão</option><option value="selected">Selecionados</option></select></label>
+           <label>Ordenar<select id="repo-order"><option value="changed">Alterados primeiro</option><option value="name">Caminho A–Z</option><option value="compatible">Compatíveis primeiro</option></select></label>
+         </div>
+         <p class="hint muted">O período compara o commit aberto com o anterior ao início do intervalo.</p>
+       </div>
+       <p id="repo-result-count" class="hint muted" aria-live="polite"></p>
        <div id="repo-list" class="file-list" aria-busy="false"></div>
+       <button id="repo-more" type="button" class="button secondary more-button" hidden>Mostrar mais arquivos</button>
+       <div class="repo-selection">
+         <div class="section-heading compact"><div><h3>Arquivos selecionados</h3><p id="selection-count" class="muted" aria-live="polite">Nenhum arquivo selecionado</p></div><button id="clear-selection" type="button" class="button secondary" hidden>Limpar</button></div>
+         <p id="selection-lock" class="hint" hidden>A seleção pertence a outro commit. Remova os itens ou limpe a seleção antes de selecionar deste commit.</p>
+         <div id="selected-files" class="picked-list" hidden></div>
+         <p id="selection-warning" class="hint selection-warning" hidden></p>
+         <a id="review-selection" href="#nova" class="button primary" aria-disabled="true">Usar na atualização</a>
+       </div>
        <a class="quiet-link" href="#configuracao">Configurar conexão com o GitHub</a>
-        <div class="form-actions"><span id="selection-count" class="muted" aria-live="polite">Nenhum arquivo selecionado</span><a href="#nova" class="button primary">Usar na atualização</a></div>
      </div>
    </section>
    <section id="configuracao" class="panel" hidden>
@@ -91,7 +107,7 @@
        </section>
        <section id="remote-section" class="card stack" aria-labelledby="remote-title">
          <div class="section-heading compact"><div><h2 id="remote-title">Arquivos da revisão</h2><p class="muted">Só arquivos compatíveis da mesma revisão podem ser publicados juntos.</p></div><a href="#arquivos" class="button secondary">Escolher arquivos</a></div>
-         <p id="draft-files" class="hint">Nenhum arquivo selecionado.</p>
+         <div id="draft-files" class="picked-list hint"><p>Nenhum arquivo selecionado.</p></div>
        </section>
        <section id="apk-section" class="card stack" aria-labelledby="apk-title" hidden>
          <h2 id="apk-title">Compilação assinada</h2>

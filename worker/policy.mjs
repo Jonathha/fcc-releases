@@ -197,16 +197,19 @@ const repositoryCache = new WeakMap();
 const LIST_CACHE_SIZE = 12;
 
 export async function repository(env,params,fetcher=fetch) {
-  const ref=params.get("ref")??"main", base=params.get("base");
+  const ref=params.get("ref")??"main", base=params.get("base"), rawDays=params.get("days");
   if(ref!=="main")commitSha(ref);
   if(base!==null)commitSha(base);
+  assert(rawDays===null||["1","3","7","30"].includes(rawDays),400,"Período inválido.");
+  assert(rawDays===null||base===null,400,"Escolha um período ou um commit de base.");
+  const days=rawDays===null?0:Number(rawDays);
   // This display cache never affects publication from a frozen commit.
   const scope=await digest(enc.encode(JSON.stringify([
     env.GITHUB_APP_ID??null,env.GITHUB_APP_PRIVATE_JWK??null,env.GITHUB_READ_TOKEN??null,
   ])));
   let cache=repositoryCache.get(fetcher);
   if(!cache){cache={entries:new Map(),limited:new Map()};repositoryCache.set(fetcher,cache);}
-  const k=scope+":"+ref+":"+(base??"");
+  const k=scope+":"+ref+":"+(base??"")+":"+days;
   const hit=cache.entries.get(k);
   if(hit && (hit.pending || hit.until>Date.now()))return hit.promise;
   if(hit)cache.entries.delete(k);
@@ -219,9 +222,9 @@ export async function repository(env,params,fetcher=fetch) {
     cache.entries.delete(old);
   }
   const entry={pending:true,until:0,promise:null};
-  entry.promise=readRepository(env,ref,base,fetcher).then(result=>{
+  entry.promise=readRepository(env,ref,base,fetcher,days).then(result=>{
     entry.pending=false;
-    entry.until=Date.now()+(ref==="main"?30_000:180_000);
+    entry.until=Date.now()+((ref==="main"||days)?30_000:180_000);
     return result;
   },error=>{
     cache.entries.delete(k);
@@ -235,10 +238,17 @@ export async function repository(env,params,fetcher=fetch) {
   return entry.promise;
 }
 
-async function readRepository(env,ref,base,fetcher) {
+async function readRepository(env,ref,base,fetcher,days=0) {
   const c=await github(env,"/commits/"+ref,fetcher);
   const commit=commitSha(c.sha);
   const treeSha=commitSha(c.commit?.tree?.sha);
+  if(days){
+    const cutoff=new Date(Date.now()-days*86400000).toISOString();
+    const previous=await github(env,"/commits?sha="+commit+"&until="+encodeURIComponent(cutoff)+"&per_page=1",fetcher);
+    assert(Array.isArray(previous),502,"O GitHub não retornou o histórico do período.");
+    assert(previous.length>0,422,"Não há um commit de base anterior ao período. Escolha um intervalo menor ou compare com um commit.");
+    base=commitSha(previous[0].sha);
+  }
   const fetches=[github(env,"/git/trees/"+treeSha+"?recursive=1",fetcher)];
   if(base&&base!==commit)fetches.push(github(env,"/compare/"+base+"..."+commit,fetcher));
   const [tree,comp]=await Promise.all(fetches);

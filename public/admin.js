@@ -7,11 +7,13 @@ const dialog = $('#confirm-dialog');
 const notice = $('#dashboard-notice');
 const submit = $('#save-draft');
 const selections = new Set();
+const selectedEligibility = new Map();
+let repoVisible = 100;
 const panels = [...document.querySelectorAll('.panel')];
 const navigation = [...document.querySelectorAll('[data-page]')];
 const releases = { rows: null, builds: [], error: null, nextBefore: null, nextBuildBefore: null, loading: false, totals: null };
 const pendingPublications = new Map();
-const repository = { commit: '', files: [], changes: [], truncated: false, requested: false, loading: false, id: 0 };
+const repository = { commit: '', files: [], changes: [], truncated: false, requested: false, loading: false, id: 0, recentDays: 0, compared: false };
 let selectedCommit = '';
 let apkChoice = '';
 let filter = 'all';
@@ -236,66 +238,135 @@ $('#apk-build').addEventListener('change', event => { apkChoice = event.target.v
 
 function renderSelection() {
   const count = selections.size;
-  const short = selectedCommit.slice(0, 12);
-  $('#selection-count').textContent = count ? `${count} ${count === 1 ? 'arquivo selecionado' : 'arquivos selecionados'}` : 'Nenhum arquivo selecionado';
-  $('#draft-files').textContent = count ? `Commit ${short}\n${[...selections].join('\n')}` : 'Nenhum arquivo selecionado.';
+  const incompatible = [...selections].filter(path => !selectedEligibility.get(path)).length;
+  $('#selection-count').textContent = count ? `${count} ${count === 1 ? 'arquivo selecionado' : 'arquivos selecionados'} · ${selectedCommit.slice(0, 12)}` : 'Nenhum arquivo selecionado';
+  $('#selection-warning').hidden = !incompatible;
+  $('#selection-warning').textContent = incompatible ? `${incompatible} ${incompatible === 1 ? 'arquivo exige' : 'arquivos exigem'} outro APK. Não podem ser publicados como conteúdo remoto.` : '';
+  $('#clear-selection').hidden = !count;
+  $('#review-selection').setAttribute('aria-disabled', String(!count));
+  for (const target of [$('#selected-files'), $('#draft-files')]) {
+    target.replaceChildren();
+    target.hidden = target.id === 'selected-files' && !count;
+    if (!count && target.id === 'draft-files') target.append(el('p', 'Nenhum arquivo selecionado.', 'muted'));
+    if (count && target.id === 'draft-files') target.append(el('p', 'Commit ' + selectedCommit.slice(0, 12), 'muted'));
+    for (const path of selections) {
+      const row = el('div', '', 'picked-file');
+      const info = el('div', '', 'picked-info');
+      info.append(el('code', path), el('span', selectedEligibility.get(path) ? 'Conteúdo remoto' : 'Exige APK', 'muted'));
+      const remove = makeButton('Remover', () => {
+        if (actionInFlight) return;
+        selections.delete(path);
+        selectedEligibility.delete(path);
+        if (!selections.size) selectedCommit = '';
+        renderSelection();
+        syncSelectionRows();
+        if ($('#repo-filter').value === 'selected') renderRepo();
+      });
+      remove.setAttribute('aria-label', 'Remover ' + path);
+      row.append(info, remove);
+      target.append(row);
+    }
+  }
 }
+
+function syncSelectionRows() {
+  const locked = !!selectedCommit && selectedCommit !== repository.commit;
+  for (const row of table.querySelectorAll('[data-file]')) {
+    const input = row.querySelector('input');
+    const picked = !locked && selections.has(row.dataset.file);
+    input.checked = picked;
+    input.disabled = locked || repository.loading || actionInFlight;
+    row.classList.toggle('picked', picked);
+  }
+  $('#selection-lock').hidden = !locked;
+}
+
+$('#clear-selection').addEventListener('click', () => {
+  if (actionInFlight) return;
+  selections.clear();
+  selectedEligibility.clear();
+  selectedCommit = '';
+  renderSelection();
+  renderRepo();
+});
+$('#review-selection').addEventListener('click', event => {
+  if (!selections.size || actionInFlight) event.preventDefault();
+});
 
 function renderRepo() {
   if (repository.loading) return;
   if (!repository.commit) return;
   const needle = $('#repo-search').value.trim().toLowerCase();
+  const scope = $('#repo-filter').value;
+  const order = $('#repo-order').value;
   const deltas = new Map(repository.changes.map(change => [change.path, change.status]));
-  const sorted = repository.files.filter(file => file.path.toLowerCase().includes(needle))
-    .sort((a, b) => Number(b.eligible) - Number(a.eligible) || Number(deltas.has(b.path)) - Number(deltas.has(a.path)) || a.path.localeCompare(b.path));
-  const visible = sorted.slice(0, 350);
+  const sorted = repository.files.filter(file => file.path.toLowerCase().includes(needle)
+    && (!repository.recentDays || deltas.has(file.path))
+    && (scope === 'all' || (scope === 'compatible' && file.eligible) || (scope === 'changed' && deltas.has(file.path)) || (scope === 'selected' && selectedCommit === repository.commit && selections.has(file.path))))
+    .sort((a, b) => (order === 'changed' ? Number(deltas.has(b.path)) - Number(deltas.has(a.path)) : order === 'compatible' ? Number(b.eligible) - Number(a.eligible) : 0) || a.path.localeCompare(b.path));
+  const visible = sorted.slice(0, repoVisible);
   const rows = visible.map(file => {
-    const row = el(file.eligible ? 'label' : 'div', '', `file-row${file.eligible ? ' selectable' : ''}`);
-    if (file.eligible) {
-      const choose = el('input');
-      choose.type = 'checkbox';
-      choose.checked = selections.has(file.path) && selectedCommit === repository.commit;
-      choose.addEventListener('change', () => {
-        if (choose.checked) {
-          if (selectedCommit !== repository.commit) selections.clear();
-          selectedCommit = repository.commit;
-          selections.add(file.path);
-        } else if (selectedCommit === repository.commit) {
-          selections.delete(file.path);
-        }
-        renderSelection();
-      });
-      row.append(choose);
-    }
+    const row = el('label', '', 'file-row selectable browser-file');
+    row.dataset.file = file.path;
+    const choose = el('input');
+    choose.type = 'checkbox';
+    choose.setAttribute('aria-label', 'Selecionar ' + file.path);
+    choose.addEventListener('change', () => {
+      if (repository.loading || actionInFlight || (selectedCommit && selectedCommit !== repository.commit)) {
+        syncSelectionRows();
+        return;
+      }
+      if (choose.checked) {
+        selectedCommit = repository.commit;
+        selections.add(file.path);
+        selectedEligibility.set(file.path, file.eligible === true);
+      } else {
+        selections.delete(file.path);
+        selectedEligibility.delete(file.path);
+        if (!selections.size) selectedCommit = '';
+      }
+      renderSelection();
+      syncSelectionRows();
+      if (scope === 'selected') renderRepo();
+    });
+    row.append(choose);
     const cells = el('span', '', 'meta-pair');
-    if (file.eligible) cells.append(el('span', 'Compatível', 'badge good'));
+    cells.append(el('span', file.eligible ? 'Remoto' : 'APK', file.eligible ? 'badge good' : 'badge neutral'));
     const delta = deltas.get(file.path);
     if (delta) cells.append(el('span', { added: 'Novo', modified: 'Alterado', renamed: 'Renomeado', removed: 'Removido' }[delta] || 'Alterado', 'badge neutral'));
-    row.append(el('code', file.path, 'file-path'), cells);
+    const slash = file.path.lastIndexOf('/');
+    const name = el('span', '', 'file-label');
+    name.append(el('strong', file.path.slice(slash + 1), 'file-name'));
+    if (slash >= 0) name.append(el('code', file.path.slice(0, slash + 1), 'file-directory'));
+    row.append(name, cells);
     return row;
   });
-  for (const file of repository.changes.filter(change => change.status === 'removed' && change.path.toLowerCase().includes(needle)).slice(0, 20)) {
+  for (const file of repository.changes.filter(change => (scope === 'all' || scope === 'changed') && change.status === 'removed' && change.path.toLowerCase().includes(needle)).slice(0, 20)) {
     const row = el('div', '', 'file-row');
     row.append(el('code', file.path, 'file-path'), el('span', 'Removido', 'badge retired'));
     rows.push(row);
   }
   if (!rows.length) rows.push(el('p', 'Nenhum arquivo encontrado.', 'empty'));
-  if (!needle && !repository.files.some(file => file.eligible)) {
+  if (!needle && scope === 'compatible' && !repository.files.some(file => file.eligible)) {
     const message = repository.truncated
       ? 'Nenhum arquivo compatível foi encontrado na parte consultada deste commit.'
       : 'Este commit ainda não contém updates/home.json, o arquivo compatível com a revisão remota.';
     rows.unshift(el('p', message, 'empty repo-hint'));
   }
-  if (visible.length < sorted.length || repository.truncated) {
-    rows.push(el('p', 'Lista parcial. Digite o caminho para filtrar os arquivos carregados.', 'empty'));
-  }
+  if (repository.truncated) rows.push(el('p', 'O GitHub retornou uma lista parcial. Podem existir outras alterações.', 'empty'));
+  if (scope === 'changed' && !repository.compared) rows.unshift(el('p', 'Informe um commit de base ou um período para comparar alterações.', 'empty repo-hint'));
+  $('#repo-result-count').textContent = `${visible.length} de ${sorted.length} arquivos` + (repository.recentDays ? ` · diferenças em ${repository.recentDays} dias` : '');
+  const more = $('#repo-more');
+  more.hidden = visible.length >= sorted.length;
   table.replaceChildren(...rows);
+  syncSelectionRows();
 }
 
 async function loadRepo() {
   if (!authorized || repository.loading) return;
   const head = $('#repo-head').value.trim();
-  const base = $('#repo-base').value.trim();
+  const days = $('#repo-days').value;
+  const base = days === '0' ? $('#repo-base').value.trim() : '';
   if (!head) {
     $('#repo-commit').textContent = 'Informe um commit ou uma branch.';
     $('#repo-head').focus();
@@ -303,17 +374,20 @@ async function loadRepo() {
   }
   repository.requested = true;
   repository.loading = true;
+  syncSelectionRows();
   const req = ++repository.id;
   const status = $('#repo-commit');
   const overview = $('#overview-repo');
   status.textContent = 'Consultando o GitHub…';
   overview.textContent = status.textContent;
   $('#reload-repo').disabled = true;
+  $('#repo-days').disabled = true;
   if (!repository.commit) table.replaceChildren();
   table.setAttribute('aria-busy', 'true');
   try {
     const query = new URLSearchParams({ ref: head });
     if (base) query.set('base', base);
+    if (days !== '0') query.set('days', days);
     const data = await api(`/api/admin/repository?${query}`);
     if (req !== repository.id) return;
     if (!/^[a-f0-9]{40}$/i.test(data.commit) || !Array.isArray(data.files)) throw new Error('O GitHub não retornou um commit válido.');
@@ -321,15 +395,20 @@ async function loadRepo() {
     repository.files = data.files.filter(file => file && typeof file.path === 'string');
     repository.changes = Array.isArray(data.changes) ? data.changes : [];
     repository.truncated = data.truncated === true;
+    repository.recentDays = Number(days);
+    repository.compared = !!base || repository.recentDays > 0;
+    repoVisible = 100;
     const other = selections.size && selectedCommit !== repository.commit;
-    status.textContent = `Commit ${data.commit.slice(0, 12)} · ${repository.files.length} arquivos${other ? ' · Selecionar aqui substitui a seleção anterior.' : ''}`;
+    status.textContent = `Commit ${data.commit.slice(0, 12)} · ${repository.files.length} arquivos${other ? ' · Seleção mantida em outro commit.' : ''}`;
     const changes = repository.changes.length;
     const current = `Commit ${data.commit.slice(0, 12)}`;
     const changeText = repository.truncated ? ` · Lista parcial: ${changes} alterações encontradas.`
       : changes ? ` · ${changes} ${changes === 1 ? 'arquivo diferente' : 'arquivos diferentes'} da base.` : ' · Sem alterações de arquivos em relação à base.';
-    overview.textContent = current + (base ? changeText : ' · Ainda não há uma revisão base para comparar.');
+    overview.textContent = current + (repository.compared ? changeText : ' · Ainda não há uma revisão base para comparar.');
   } catch (error) {
     if (req !== repository.id || returnIfSignedOut(error)) return;
+    $('#repo-days').value = String(repository.recentDays);
+    $('#repo-base').disabled = repository.recentDays > 0;
     const last = repository.commit ? ` Mostrando a última consulta: ${repository.commit.slice(0, 12)}.` : '';
     status.textContent = error.message + last;
     overview.textContent = status.textContent;
@@ -337,14 +416,30 @@ async function loadRepo() {
     if (req === repository.id) {
       repository.loading = false;
       $('#reload-repo').disabled = false;
+      $('#repo-days').disabled = false;
+      $('#repo-base').disabled = repository.recentDays > 0;
       table.setAttribute('aria-busy', 'false');
+      renderSelection();
       renderRepo();
     }
   }
 }
 
 $('#reload-repo').addEventListener('click', loadRepo);
-$('#repo-search').addEventListener('input', renderRepo);
+for (const [selector, event] of [['#repo-search', 'input'], ['#repo-filter', 'change'], ['#repo-order', 'change']]) {
+  $(selector).addEventListener(event, () => {
+    repoVisible = 100;
+    renderRepo();
+  });
+}
+$('#repo-more').addEventListener('click', () => {
+  repoVisible += 100;
+  renderRepo();
+});
+$('#repo-days').addEventListener('change', () => {
+  $('#repo-base').disabled = $('#repo-days').value !== '0';
+  loadRepo();
+});
 for (const input of [$('#repo-head'), $('#repo-base')]) input.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.isComposing) {
     event.preventDefault();
@@ -429,6 +524,7 @@ function formPayload() {
     return { kind, commit: build.commit, paths: [], title, notes, mode: 'notice', minVersion, maxVersion, versionCode: build.versionCode };
   }
   if (!selections.size || !selectedCommit) throw new Error('Selecione os arquivos compatíveis na aba Arquivos.');
+  if ([...selections].some(path => !selectedEligibility.get(path))) throw new Error('Remova da seleção os arquivos marcados como APK. A revisão remota aceita somente os dados compatíveis.');
   return { kind, commit: selectedCommit, paths: [...selections], title, notes, mode: data.get('mode'), minVersion, maxVersion: chosenMax ?? 2147483647 };
 }
 
@@ -465,6 +561,7 @@ form.addEventListener('submit', async (event) => {
     try { sessionStorage.removeItem(request.key); } catch {}
     form.reset();
     selections.clear();
+    selectedEligibility.clear();
     selectedCommit = '';
     apkChoice = '';
     setKind();

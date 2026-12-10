@@ -327,3 +327,27 @@ dialog[open]{animation:dialog-in .17s ease-out}
 .github-actions form{margin:0}
 .github-actions [hidden],#github-install[hidden]{display:none!important}
 @media(max-width:540px){.github-actions>*{flex:1 1 100%}.github-actions form>.button{width:100%}}
+
+/* File browser: keep the selection distinct from search results. */
+.repo-toolbar{display:grid;gap:.7rem;min-width:0}
+.repo-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.65rem}
+.repo-filters select{font-size:.9rem;min-height:44px}
+#repo-result-count:empty{display:none}
+.browser-file{align-items:center;min-height:60px;gap:.8rem}
+.browser-file.picked{background:var(--tint);box-shadow:inset 3px 0 var(--primary)}
+.browser-file input{margin:0;flex:none}
+.file-label{display:grid;gap:.12rem;min-width:0;flex:1}
+.file-name{color:var(--ink);font-size:.91rem;overflow-wrap:anywhere;line-height:1.35}
+.file-directory{font-size:.76rem;color:var(--muted);overflow-wrap:anywhere;font-weight:450;line-height:1.35}
+.repo-selection{border-top:1px solid var(--line);padding-top:1rem;display:grid;gap:.75rem;min-width:0}
+.repo-selection .primary{justify-self:end}
+.picked-list{display:grid;gap:.35rem;min-width:0;white-space:normal}
+#selected-files{max-height:15rem;overflow-y:auto;overscroll-behavior:contain;padding-right:.2rem}
+.picked-file{display:flex;gap:.65rem;align-items:center;justify-content:space-between;padding:.5rem .2rem;border-bottom:1px solid var(--line);min-width:0}
+.picked-info{display:grid;gap:.2rem;min-width:0;flex:1}
+.picked-info code{white-space:normal;overflow-wrap:anywhere}
+.picked-info .muted{font-size:.78rem}
+.picked-file .button{font-size:.8rem;flex:none;padding:.4rem .65rem}
+.selection-warning{color:var(--alert);background:var(--alert-bg);padding:.55rem .7rem;border-radius:8px}
+#selection-lock{background:var(--tint);padding:.55rem .7rem;border-radius:8px}
+@media(max-width:540px){.repo-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.repo-filters label:last-child{grid-column:1/-1}.browser-file{gap:.55rem;align-items:center}.browser-file .meta-pair{max-width:30%}.repo-selection .primary{width:100%;justify-self:stretch}.repo-selection .section-heading.compact{flex-direction:row;align-items:center}.file-directory{font-size:.72rem}}
