@@ -250,3 +250,74 @@ dialog::backdrop{background:#1b383a80}
   .catalog-entry{padding:1rem}
   .install-steps{grid-template-columns:minmax(0,1fr);gap:.65rem}
 }
+
+/* Responsive navigation and stable, compact content surfaces. */
+.dashboard{max-width:none;grid-template-columns:minmax(13rem,16rem) minmax(0,1fr)}
+.work{width:100%;max-width:1240px;margin-inline:auto;padding-block:1.65rem 3.5rem}
+.side{padding:1.5rem 1rem;gap:.9rem;overflow-y:auto;scrollbar-width:thin}
+.side-nav a{padding-inline:.8rem}
+.side-nav a[aria-current]{box-shadow:inset 3px 0 0 var(--primary)}
+.work-bar{min-height:3.1rem;margin-bottom:1.8rem}
+.panel>.section-heading h1{font-size:clamp(1.9rem,3.5vw,2.65rem)}
+.metric{min-height:6.4rem;align-content:center}
+.metric strong{font-size:clamp(1.45rem,3vw,2rem)}
+.card,.metric,.history-row{box-shadow:0 2px 10px #122f3507}
+.button,.side-nav a,.segmented button{transition:background-color .16s,border-color .16s,color .16s,box-shadow .16s}
+@media(hover:hover){.primary:hover{box-shadow:0 3px 10px #165d5924}.file-row.selectable:hover{background:#eef5f1}}
+.button:active{box-shadow:none}
+.form-actions{padding-top:.3rem}
+.more-button{justify-self:start;margin-top:.35rem}
+.catalog-history>.more-button{margin-top:1rem}
+#repo-list{scrollbar-width:thin;scrollbar-color:#a9c3bd transparent}
+#repo-list[aria-busy=true]{min-height:5rem}
+.file-row .meta-pair{min-width:0;max-width:45%}
+.update-row{gap:1rem}
+.row-notes summary{min-height:36px;display:list-item}
+.dialog-content{gap:1rem}
+dialog[open]{animation:dialog-in .17s ease-out}
+@keyframes dialog-in{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
+.login-main{padding-top:clamp(2rem,11vh,7rem)}
+.login-card{box-shadow:0 8px 34px #122f350e}
+.login-card input:not([type=checkbox]){min-height:48px}
+.login-card .primary{min-height:48px}
+.catalog .bar-content{min-height:4.5rem}
+.catalog-entry{border-left-width:3px}
+@media(max-width:900px) and (min-width:751px){
+  .dashboard{grid-template-columns:12.5rem minmax(0,1fr)}
+  .work{padding-inline:1.25rem}
+}
+@media(max-width:750px){
+  .dashboard{display:block}
+  .side{position:relative;height:auto;padding:.7rem 1rem .25rem;overflow:visible;gap:.6rem}
+  .side .brand{padding:0}
+  .side-nav{display:flex;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin;gap:.3rem;padding-bottom:.45rem}
+  .side-nav a{flex:0 0 auto;white-space:nowrap;min-height:44px;padding:.45rem .65rem}
+  .side-nav a[aria-current]{box-shadow:inset 0 -2px 0 var(--primary)}
+  .work{padding:1rem 1rem 2rem}
+  .work-bar{margin-bottom:1.1rem;min-height:2.75rem;padding-bottom:.65rem}
+  .work-bar .badge{max-width:100%}
+  .metric{min-height:5.8rem}
+  .catalog .bar-content{min-height:4rem}
+}
+@media(max-width:540px){
+  .work{padding-inline:.85rem}
+  .section-heading:not(.compact){gap:.7rem}
+  .section-heading:not(.compact)>.button{width:100%}
+  .metrics{gap:.45rem}
+  .metric{padding:.7rem .55rem;min-height:5.8rem}
+  .metric span{font-size:.76rem;line-height:1.35}
+  .card{border-radius:14px}
+  .form-actions>.button{flex:1 1 auto}
+  .form-actions>span{flex-basis:100%}
+  .item-actions{width:100%}
+  .item-actions>.button{width:100%}
+  .more-button{width:100%!important}
+  .file-row{gap:.45rem;padding:.6rem}
+  .file-row .meta-pair{max-width:42%}
+  .login-main{padding-top:1.5rem}
+  .catalog .bar-content{gap:.45rem}
+  .catalog .brand{font-size:1rem;gap:.4rem}
+  .catalog .brand-mark{width:2.15rem;height:2.15rem}
+  .catalog .panel-link{padding:.25rem .6rem}
+}
+@media(prefers-reduced-motion:reduce){dialog[open]{animation:none}}

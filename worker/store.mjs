@@ -1,4 +1,4 @@
-import {PATH, assert, fields, int} from "./policy.mjs";
+import {PATH, assert, digest, enc, fields, int} from "./policy.mjs";
 
 const filesFor = async (db,revision) => (await db.prepare(
   "SELECT path,sha256,size FROM release_files WHERE revision = ? ORDER BY path"
@@ -10,38 +10,51 @@ const releaseRow = x => ({revision:x.revision,kind:x.kind,mode:x.mode,title:x.ti
 const apkRow = x => ({versionCode:x.apk_version??x.version_code,versionName:x.apk_name??x.version_name,
   url:x.apk_url??x.url,sha256:x.apk_sha256??x.sha256,size:x.apk_size??x.size,commit:x.commit_sha});
 
-export async function adminList(db) {
+export async function adminList(db,before=null,buildBefore=null) {
   assert(db,503,"Banco ainda não configurado.");
   const [all, builds] = await Promise.all([
-    db.prepare("SELECT * FROM releases ORDER BY revision DESC LIMIT 80").all(),
-    db.prepare("SELECT * FROM built_apks ORDER BY version_code DESC LIMIT 50").all(),
+    db.prepare("SELECT * FROM releases WHERE (? IS NULL OR revision < ?) ORDER BY revision DESC LIMIT 81").bind(before,before).all(),
+    db.prepare("SELECT b.*, EXISTS(SELECT 1 FROM releases r WHERE r.kind='apk' AND r.apk_version=b.version_code AND r.removed_at IS NULL) AS published FROM built_apks b WHERE (? IS NULL OR b.version_code < ?) ORDER BY b.version_code DESC LIMIT 51").bind(buildBefore,buildBefore).all(),
   ]);
   const releases=[];
   // One bounded query avoids one D1 subrequest per release.
-  const snapshotRows=await db.prepare("SELECT revision,path,sha256,size FROM release_files WHERE revision IN (SELECT revision FROM releases ORDER BY revision DESC LIMIT 80) ORDER BY path").all();
-  for(const row of all.results){
-    releases.push({...releaseRow(row),files:snapshotRows.results.filter(x=>x.revision===row.revision).map(({path,sha256,size})=>({path,sha256,size}))});
+  const snapshotRows=await db.prepare("SELECT revision,path,sha256,size FROM release_files WHERE revision IN (SELECT revision FROM releases WHERE (? IS NULL OR revision < ?) ORDER BY revision DESC LIMIT 80) ORDER BY path").bind(before,before).all();
+  for(const row of all.results.slice(0,80)){
+    releases.push({...releaseRow(row),apkUrl:row.apk_url??null,files:snapshotRows.results.filter(x=>x.revision===row.revision).map(({path,sha256,size})=>({path,sha256,size}))});
   }
-  return {releases,apkBuilds:builds.results.map(apkRow)};
+  return {releases,apkBuilds:builds.results.slice(0,50).map(row=>({...apkRow(row),published:Boolean(row.published)})),
+    nextBefore:all.results.length>80?releases.at(-1).revision:null,
+    nextBuildBefore:builds.results.length>50?builds.results[49].version_code:null};
 }
 
 const audit=(db,operation,key,actor) => db.prepare(
   operation==="publish" ?
-    "INSERT INTO release_audit(revision,action,actor) SELECT revision,'publish',? FROM releases WHERE publish_key=?" :
+    "INSERT INTO release_audit(revision,action,actor) SELECT r.revision,'publish',? FROM releases r WHERE r.publish_key=? AND NOT EXISTS (SELECT 1 FROM release_audit a WHERE a.revision=r.revision AND a.action='publish')" :
     "INSERT INTO release_audit(revision,action,actor) SELECT revision,'remove',? FROM releases WHERE remove_key=?"
 ).bind(actor,key);
 
-export async function publishContent(db,data,snapshot,actor) {
-  const k=crypto.randomUUID();
+// Retrying the same validated publication returns its original revision.
+export async function publicationKey(data,actor,requestId) {
+  if(requestId===undefined)return crypto.randomUUID();
+  assert(typeof requestId==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId),400,"Identificador de publicação inválido.");
+  return "request:"+await digest(enc.encode(JSON.stringify([actor,requestId,data])));
+}
+export async function existingPublication(db,key) {
+  return db.prepare("SELECT revision FROM releases WHERE publish_key=?").bind(key).first();
+}
+
+export async function publishContent(db,data,snapshot,actor,k=crypto.randomUUID()) {
   const statements=[
-    db.prepare("INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha) VALUES (?,'content',?,?,?,?,?,?) RETURNING revision")
+    db.prepare("INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha) VALUES (?,'content',?,?,?,?,?,?) ON CONFLICT(publish_key) DO NOTHING RETURNING revision")
       .bind(k,data.mode,data.title,data.notes,data.minVersion,data.maxVersion,data.commit),
-    db.prepare("INSERT INTO release_files(revision,path,contents,size,sha256) SELECT revision,?,?,?,? FROM releases WHERE publish_key=?")
+    db.prepare("INSERT OR IGNORE INTO release_files(revision,path,contents,size,sha256) SELECT revision,?,?,?,? FROM releases WHERE publish_key=?")
       .bind(snapshot.path,snapshot.text,snapshot.size,snapshot.sha256,k),
     audit(db,"publish",k,actor),
   ];
   const [first]=await db.batch(statements);
-  return {revision:first.results[0].revision};
+  const row=first.results[0]??await existingPublication(db,k);
+  assert(row,503,"Não foi possível confirmar a publicação.");
+  return {revision:row.revision};
 }
 
 export async function saveBuiltApk(db,apk) {
@@ -56,13 +69,15 @@ export async function saveBuiltApk(db,apk) {
 }
 
 export async function publishApk(db,raw,actor) {
-  const data=fields(raw), version=int(raw.versionCode,1),k=crypto.randomUUID();
+  const data=fields(raw), version=int(raw.versionCode,1);
+  const k=await publicationKey({...data,kind:"apk",version},actor,raw.requestId);
   assert(data.maxVersion<version,400,"O APK novo deve ter número interno maior do que cada versão alvo.");
   const stm=db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha,apk_version,apk_name,apk_url,apk_sha256,apk_size)
-    SELECT ?,'apk','notice',?,?,?,?,commit_sha,version_code,version_name,url,sha256,size FROM built_apks WHERE version_code=? RETURNING revision`);
+    SELECT ?,'apk','notice',?,?,?,?,commit_sha,version_code,version_name,url,sha256,size FROM built_apks WHERE version_code=? ON CONFLICT(publish_key) DO NOTHING RETURNING revision`);
   const [first]=await db.batch([stm.bind(k,data.title,data.notes,data.minVersion,data.maxVersion,version),audit(db,"publish",k,actor)]);
-  assert(first.results.length===1,404,"A Action ainda não registrou esse APK assinado.");
-  return {revision:first.results[0].revision};
+  const row=first.results[0]??await existingPublication(db,k);
+  assert(row,404,"A Action ainda não registrou esse APK assinado.");
+  return {revision:row.revision};
 }
 
 export async function retract(db,revision,actor) {
@@ -78,10 +93,15 @@ export async function retract(db,revision,actor) {
   return {removed:true};
 }
 
-export async function publicList(db) {
-  const all=await db.prepare("SELECT * FROM releases WHERE removed_at IS NULL ORDER BY revision DESC LIMIT 50").all();
-  return {releases:all.results.map(row=>({revision:row.revision,kind:row.kind,mode:row.mode,title:row.title,notes:row.notes,createdAt:row.created_at,
-    ...(row.kind==="apk"?{versionCode:row.apk_version,versionName:row.apk_name}:{})}))};
+const publicRow=row=>({revision:row.revision,kind:row.kind,mode:row.mode,title:row.title,notes:row.notes,createdAt:row.created_at,
+  ...(row.kind==="apk"?{versionCode:row.apk_version,versionName:row.apk_name}:{})});
+export async function publicList(db,before=null) {
+  const [all,latest]=await Promise.all([
+    db.prepare("SELECT * FROM releases WHERE removed_at IS NULL AND (? IS NULL OR revision < ?) ORDER BY revision DESC LIMIT 51").bind(before,before).all(),
+    db.prepare("SELECT * FROM releases WHERE kind='apk' AND removed_at IS NULL ORDER BY apk_version DESC,revision DESC LIMIT 1").first()
+  ]);
+  const releases=all.results.slice(0,50).map(publicRow);
+  return {releases,latestApk:latest?publicRow(latest):null,nextBefore:all.results.length>50?releases.at(-1).revision:null};
 }
 
 export async function publicUpdate(db,version,clientRevision) {

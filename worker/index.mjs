@@ -1,7 +1,7 @@
 import {admin} from "./auth.mjs";
 import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
 import {HttpError,apkInput,assert,base64url,boundedBody,contentInput,enc,getSnapshot,queryInt,repository,sameOrigin,verifySecret} from "./policy.mjs";
-import {adminList,publicList,publicUpdate,publishApk,publishContent,readFile,retract,saveBuiltApk} from "./store.mjs";
+import {adminList,existingPublication,publicationKey,publicList,publicUpdate,publishApk,publishContent,readFile,retract,saveBuiltApk} from "./store.mjs";
 
 const RESPONSE_HEADERS={
   "X-Content-Type-Options":"nosniff",
@@ -15,6 +15,7 @@ const json=(obj,status=200,extra={})=>new Response(JSON.stringify(obj),{status,h
 const missing=()=>new HttpError(404,"Caminho não encontrado.");
 const method=()=>new HttpError(405,"Método não permitido.");
 const adminPath=p=>p==="/admin"||p.startsWith("/admin/")||p==="/api/admin"||p.startsWith("/api/admin/");
+const cursor=(params,key)=>params.has(key)?queryInt(params.get(key),1):null;
 const publicLoginPath=p=>["/admin/login","/admin/login/","/admin/login/index.html"].includes(p);
 
 async function sign(data,env) {
@@ -58,17 +59,26 @@ export function makeHandler(fetcher=fetch) {
           throw e;
         }
         if(p==="/api/admin/session"){if(m!=="GET")throw method();return json({email});}
+        if(p==="/api/admin/logout"){
+          if(m!=="POST")throw method();
+          sameOrigin(req);
+          if(localAuth)return json({ok:true,redirect:"/admin/login/"},200,{"Set-Cookie":await logout(req,env)});
+          return json({ok:true,redirect:"/cdn-cgi/access/logout"});
+        }
         if(p==="/api/admin/repository"){if(m!=="GET")throw method();return json(await repository(env,u.searchParams,fetcher));}
         if(p==="/api/admin/releases"){
-          if(m==="GET")return json(await adminList(env.DB));
+          if(m==="GET")return json(await adminList(env.DB,cursor(u.searchParams,"before"),cursor(u.searchParams,"buildBefore")));
           if(m!=="POST")throw method();
           sameOrigin(req);
           const body=await boundedBody(req);
           if(body?.kind==="apk")return json(await publishApk(env.DB,body,email),201);
           assert(body?.kind==="content" || body?.kind===undefined,400,"Tipo de atualização inválido.");
           const dto=contentInput(body);
+          const key=await publicationKey({...dto,kind:"content"},email,body.requestId);
+          const previous=await existingPublication(env.DB,key);
+          if(previous)return json({revision:previous.revision},201);
           const snapshot=await getSnapshot(env,dto.commit,fetcher);
-          return json(await publishContent(env.DB,dto,snapshot,email),201);
+          return json(await publishContent(env.DB,dto,snapshot,email,key),201);
         }
         const deleteMatch=/^\/api\/admin\/releases\/([0-9]+)$/.exec(p);
         if(deleteMatch){
@@ -93,7 +103,7 @@ export function makeHandler(fetcher=fetch) {
       }
       if(p==="/api/v1/releases"){
         if(m!=="GET")throw method();
-        return json(await publicList(env.DB));
+        return json(await publicList(env.DB,cursor(u.searchParams,"before")));
       }
       const f=/^\/api\/v1\/files\/([0-9]+)\/([a-z0-9-]+\.json)$/.exec(p);
       if(f){

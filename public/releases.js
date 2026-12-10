@@ -5,6 +5,9 @@ const history = document.querySelector('#public-releases');
 const filters = document.querySelector('#history-filters');
 let records = [];
 let kind = 'all';
+let nextBefore = null;
+let loading = false;
+const more = document.querySelector('#more-history');
 
 function releaseEntry(release) {
   const row = el('article', '', 'history-row catalog-entry');
@@ -34,15 +37,20 @@ filters.addEventListener('click', event => {
   renderHistory();
 });
 
-async function render() {
-  featured.setAttribute('aria-busy', 'true');
+async function render(append = false) {
+  if (loading || (append && !nextBefore)) return;
+  loading = true;
+  more.disabled = true;
+  more.textContent = 'Consultando…';
+  if (!append) featured.setAttribute('aria-busy', 'true');
   history.setAttribute('aria-busy', 'true');
   try {
-    const data = await api('/api/v1/releases');
+    const data = await api('/api/v1/releases' + (append ? '?before=' + nextBefore : ''));
     if (!Array.isArray(data.releases)) throw new Error('Histórico indisponível.');
-    records = data.releases.filter(row => row && typeof row.title === 'string' && ['apk', 'content'].includes(row.kind));
-    const apk = records.filter(row => row.kind === 'apk' && Number.isInteger(row.versionCode))
-      .sort((a, b) => b.versionCode - a.versionCode)[0];
+    const rows = data.releases.filter(row => row && typeof row.title === 'string' && ['apk', 'content'].includes(row.kind));
+    records = [...new Map([...(append ? records : []), ...rows].map(row => [row.revision, row])).values()];
+    nextBefore = data.nextBefore ?? null;
+    const apk = data.latestApk;
     featured.replaceChildren();
     if (apk) {
       featured.append(el('p', apk.versionName ? `Versão ${apk.versionName}` : apk.title, 'ticket-title'));
@@ -55,6 +63,11 @@ async function render() {
     filters.hidden = !records.length;
     renderHistory();
   } catch {
+    if (append) {
+      more.textContent = 'Não foi possível carregar. Tentar novamente';
+      return;
+    }
+    nextBefore = null;
     filters.hidden = true;
     featured.replaceChildren(el('p', 'Status indisponível', 'ticket-title'), el('p', 'Tente consultar as versões de novo.', 'muted'));
     const retry = el('button', 'Tentar de novo', 'button secondary');
@@ -69,7 +82,12 @@ async function render() {
   } finally {
     featured.setAttribute('aria-busy', 'false');
     history.setAttribute('aria-busy', 'false');
+    loading = false;
+    more.hidden = !nextBefore;
+    more.disabled = false;
+    if (more.textContent === 'Consultando…') more.textContent = 'Carregar versões anteriores';
   }
 }
 
+more.addEventListener('click', () => render(true));
 render();

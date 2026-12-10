@@ -37,6 +37,7 @@
      <section class="card stack" aria-label="Histórico de publicação">
        <div class="segmented" aria-label="Filtrar atualizações" id="filters"><button type="button" aria-pressed="true" data-filter="all">Todas</button><button type="button" data-filter="published" aria-pressed="false">Publicadas</button><button type="button" data-filter="removed" aria-pressed="false">Retiradas</button></div>
        <div id="all-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div>
+       <button type="button" class="button secondary more-button" id="more-releases" hidden>Carregar atualizações anteriores</button>
      </section>
    </section>
    <section id="arquivos" class="panel" hidden>
@@ -76,6 +77,7 @@
          <p class="muted">Selecione um manifesto de APK verificado pela compilação de release.</p>
          <label>Manifesto da compilação<select name="build" id="apk-build"><option value="">Escolha uma compilação</option></select></label>
          <p id="build-status" class="hint" aria-live="polite"></p>
+         <button type="button" class="button secondary more-button" id="more-builds" hidden>Carregar compilações anteriores</button>
        </section>
        <div class="form-actions"><a href="#atualizacoes" class="button secondary">Cancelar</a><button type="submit" class="button primary" id="save-draft">Revisar publicação</button></div>
        <p id="draft-error" class="feedback error" role="alert" hidden></p>

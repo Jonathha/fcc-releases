@@ -9,7 +9,8 @@ const submit = $('#save-draft');
 const selections = new Set();
 const panels = [...document.querySelectorAll('.panel')];
 const navigation = [...document.querySelectorAll('[data-page]')];
-const releases = { rows: null, builds: [], error: null };
+const releases = { rows: null, builds: [], error: null, nextBefore: null, nextBuildBefore: null, loading: false };
+const pendingPublications = new Map();
 const repository = { commit: '', files: [], changes: [], truncated: false, requested: false, loading: false, id: 0 };
 let selectedCommit = '';
 let apkChoice = '';
@@ -22,7 +23,7 @@ let activePage = '';
 function returnIfSignedOut(error) {
   if (error?.status !== 401) return false;
   authorized = false;
-  window.location.replace('/admin/login/');
+  window.location.replace('/admin/');
   return true;
 }
 
@@ -87,7 +88,7 @@ function makeUpdate(row, withActions) {
     ? `Versões ${row.minVersion} a ${row.maxVersion}` : `A partir da versão ${row.minVersion}`;
   const info = el('details', '', 'row-notes');
   const summary = el('summary', 'Ver detalhes');
-  const source = row.kind === 'apk' ? verifiedDownload(releases.builds.find(build => build.versionCode === row.versionCode)?.url) : null;
+  const source = row.kind === 'apk' ? verifiedDownload(row.apkUrl) : null;
   const details = el('p', [
     versions,
     row.commit ? `Commit ${row.commit.slice(0, 12)}` : '',
@@ -123,9 +124,9 @@ function renderReleaseState() {
   const rows = releases.rows;
   const live = rows?.filter(row => !row.removedAt);
   const values = [
-    ['Em circulação', live?.length],
-    ['Revisões remotas', live?.filter(row => row.kind === 'content').length],
-    ['Retiradas', rows?.filter(row => row.removedAt).length],
+    ['Em circulação na lista', live?.length],
+    ['Revisões remotas na lista', live?.filter(row => row.kind === 'content').length],
+    ['Retiradas na lista', rows?.filter(row => row.removedAt).length],
   ];
   const metrics = $('#metrics');
   metrics.setAttribute('aria-busy', String(!rows && !releases.error));
@@ -137,27 +138,47 @@ function renderReleaseState() {
   renderReleaseList($('#recent-list'), rows?.slice(0, 4), false);
   renderReleaseList($('#all-list'), rows?.filter(row => filter === 'all'
     || (filter === 'removed' ? row.removedAt : !row.removedAt)), true);
+  const more = $('#more-releases');
+  more.hidden = !releases.nextBefore || !!releases.error;
+  more.disabled = releases.loading;
+  more.textContent = releases.loading ? 'Consultando…' : 'Carregar atualizações anteriores';
   updateBuildChooser();
 }
 
-async function loadReleases() {
-  if (!authorized) return;
+async function loadReleases(page = '') {
+  if (!authorized || (page && releases.loading)) return;
+  const cursor = page === 'releases' ? releases.nextBefore : page === 'builds' ? releases.nextBuildBefore : null;
+  if (page && !cursor) return;
   const req = ++releaseRequest;
   releases.error = null;
+  releases.loading = true;
   renderReleaseState();
   try {
-    const data = await api('/api/admin/releases');
+    const query = page ? '?' + new URLSearchParams({ [page === 'releases' ? 'before' : 'buildBefore']: String(cursor) }) : '';
+    const data = await api('/api/admin/releases' + query);
     if (req !== releaseRequest) return;
     if (!Array.isArray(data.releases) || !Array.isArray(data.apkBuilds)) throw new Error('A lista de atualizações retornou dados inválidos.');
-    releases.rows = data.releases.sort((a, b) => b.revision - a.revision);
-    releases.builds = data.apkBuilds.sort((a, b) => b.versionCode - a.versionCode);
+    if (page !== 'builds') {
+      releases.rows = [...new Map([...(page ? releases.rows || [] : []), ...data.releases].map(row => [row.revision, row])).values()].sort((a, b) => b.revision - a.revision);
+      releases.nextBefore = data.nextBefore ?? null;
+    }
+    if (page !== 'releases') {
+      releases.builds = [...new Map([...(page ? releases.builds : []), ...data.apkBuilds].map(build => [build.versionCode, build])).values()].sort((a, b) => b.versionCode - a.versionCode);
+      releases.nextBuildBefore = data.nextBuildBefore ?? null;
+    }
   } catch (error) {
     if (req !== releaseRequest || returnIfSignedOut(error)) return;
-    releases.error = error.message;
+    if (page) feedback(error.message, true);
+    else releases.error = error.message;
   } finally {
-    if (req === releaseRequest) renderReleaseState();
+    if (req === releaseRequest) {
+      releases.loading = false;
+      renderReleaseState();
+    }
   }
 }
+$('#more-releases').addEventListener('click', () => loadReleases('releases'));
+$('#more-builds').addEventListener('click', () => loadReleases('builds'));
 $('#filters').addEventListener('click', event => {
   const button = event.target.closest('button[data-filter]');
   if (!button) return;
@@ -171,7 +192,7 @@ function updateBuildChooser() {
   const current = select.value || apkChoice;
   const live = new Set((releases.rows || []).filter(row => row.kind === 'apk' && !row.removedAt && row.versionCode)
     .map(row => row.versionCode));
-  const options = releases.builds.filter(build => !live.has(build.versionCode))
+  const options = releases.builds.filter(build => !build.published && !live.has(build.versionCode))
     .map(build => {
       const option = el('option', `${build.versionName} · código ${build.versionCode}`);
       option.value = String(build.versionCode);
@@ -181,6 +202,10 @@ function updateBuildChooser() {
   empty.value = '';
   select.replaceChildren(empty, ...options);
   if (options.some(option => option.value === current)) select.value = current;
+  const more = $('#more-builds');
+  more.hidden = !releases.nextBuildBefore || !!releases.error;
+  more.disabled = releases.loading;
+  more.textContent = releases.loading ? 'Consultando…' : 'Carregar compilações anteriores';
   $('#build-status').textContent = versionsNote(options.length);
 }
 
@@ -188,7 +213,8 @@ function versionsNote(count) {
   if (releases.error) return 'Não foi possível consultar as compilações verificadas.';
   if (!releases.rows) return 'Consultando compilações…';
   return count ? 'Somente compilações recebidas do fluxo de release são exibidas.'
-    : 'Nenhuma compilação verificada disponível. Execute primeiro o fluxo de release no GitHub.';
+    : releases.nextBuildBefore ? 'Não há compilações disponíveis nesta página. Consulte as anteriores.'
+      : 'Nenhuma compilação verificada disponível. Execute primeiro o fluxo de release no GitHub.';
 }
 $('#apk-build').addEventListener('change', event => { apkChoice = event.target.value; });
 
@@ -351,6 +377,17 @@ async function askRemove(row) {
   }
 }
 
+async function publicationRequest(input) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(input)));
+  const key = 'fcc-publish:' + Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+  let id = pendingPublications.get(key);
+  try { id ||= sessionStorage.getItem(key); } catch {}
+  id ||= crypto.randomUUID();
+  pendingPublications.set(key, id);
+  try { sessionStorage.setItem(key, id); } catch {}
+  return { key, id };
+}
+
 function formPayload() {
   const data = new FormData(form);
   const title = data.get('title').trim();
@@ -397,10 +434,13 @@ form.addEventListener('submit', async (event) => {
   submit.disabled = true;
   submit.textContent = 'Publicando…';
   try {
+    const request = await publicationRequest(input);
     const result = await api('/api/admin/releases', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...input, requestId: request.id }),
     });
     if (!Number.isInteger(result.revision)) throw new Error('Não foi possível confirmar a publicação. Confira o histórico antes de tentar de novo.');
+    pendingPublications.delete(request.key);
+    try { sessionStorage.removeItem(request.key); } catch {}
     form.reset();
     selections.clear();
     selectedCommit = '';
@@ -429,10 +469,10 @@ $('#signout').addEventListener('click', async () => {
   button.disabled = true;
   button.textContent = 'Saindo…';
   try {
-    const result = await api('/api/auth/logout', {method:'POST'});
-    if (result?.ok !== true) throw new Error('Não foi possível confirmar a saída.');
+    const result = await api('/api/admin/logout', {method:'POST'});
+    if (result?.ok !== true || !['/admin/login/', '/cdn-cgi/access/logout'].includes(result.redirect)) throw new Error('Não foi possível confirmar a saída.');
     authorized = false;
-    window.location.replace('/admin/login/');
+    window.location.replace(result.redirect);
   } catch (error) {
     if (!returnIfSignedOut(error)) feedback(error.message, true);
   } finally {

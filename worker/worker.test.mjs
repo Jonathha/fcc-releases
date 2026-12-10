@@ -276,3 +276,52 @@ test("password login issues hardened cookies, rejects cross-origin, expires sess
   assert.equal((await post({email:ADMIN,password})).status,503);
   assert.equal((await req("/api/admin/session",{auth:true})).status,503);
 });
+
+test("publication retries are idempotent, including after withdrawal",async()=>{
+  const {req,env,calls}=fixture();
+  const body={...valid,requestId:crypto.randomUUID()};
+  const publish=()=>req("/api/admin/releases",{method:"POST",auth:true,body});
+  const first=await publish();
+  assert.equal(first.status,201);
+  const {revision}=await first.json();
+  const count=calls.length;
+  const second=await publish();
+  assert.equal(second.status,201);
+  assert.deepEqual(await second.json(),{revision});
+  assert.equal(calls.length,count);
+  assert.equal((await req("/api/admin/releases/"+revision,{method:"DELETE",auth:true})).status,200);
+  assert.deepEqual(await (await publish()).json(),{revision});
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM releases").first()).n,1);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM release_audit WHERE action='publish'").first()).n,1);
+  assert.equal((await req("/api/admin/releases",{method:"POST",auth:true,body:{...body,requestId:"bad"}})).status,400);
+});
+
+test("history pages keep old releases reachable and retain the latest APK",async()=>{
+  const {req,env}=fixture();
+  const db=env.DB;
+  const insert=db.prepare("INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,apk_version,apk_name) VALUES (?,?,?,?,?,1,2,?,?)");
+  await db.batch([insert.bind("old-apk","apk","notice","APK","",3,"3"),
+    ...Array.from({length:81},(_,i)=>insert.bind("content-"+i,"content","silent","Content","",null,null))]);
+  const first=await (await req("/api/v1/releases")).json();
+  assert.equal(first.releases.length,50);
+  assert.equal(first.latestApk.versionCode,3);
+  assert.ok(!Object.hasOwn(first.latestApk,"url"));
+  const next=await (await req("/api/v1/releases?before="+first.nextBefore)).json();
+  assert.equal(next.releases.length,32);
+  assert.equal(next.nextBefore,null);
+  const adminFirst=await (await req("/api/admin/releases",{auth:true})).json();
+  assert.equal(adminFirst.releases.length,80);
+  const adminNext=await (await req("/api/admin/releases?before="+adminFirst.nextBefore,{auth:true})).json();
+  assert.equal(adminNext.releases.length,2);
+  assert.equal(adminNext.nextBefore,null);
+  assert.equal((await req("/api/v1/releases?before=0")).status,400);
+});
+
+test("Access logout returns the official same-origin logout path",async()=>{
+  const {req}=fixture();
+  const reply=await req("/api/admin/logout",{method:"POST",auth:true});
+  assert.equal(reply.status,200);
+  assert.deepEqual(await reply.json(),{ok:true,redirect:"/cdn-cgi/access/logout"});
+  assert.equal((await req("/api/admin/logout",{method:"POST",auth:true,origin:"https://evil.test"})).status,403);
+  assert.equal((await req("/api/admin/logout",{method:"POST"})).status,401);
+});
