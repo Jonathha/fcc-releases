@@ -10,7 +10,7 @@ const SHA="a".repeat(40), TREE="b".repeat(40), SIGNER="c".repeat(64);
 const ADMIN="owner@example.test", TEAM="https://fcc-test.cloudflareaccess.com", AUD="test-fcc-releases-admin", SITE="https://fcc-releases.example.test";
 const JSON_BYTES=enc.encode(JSON.stringify({schema:1,title:"Bem-vindo!",message:"Um aviso de teste.",tone:"info"}));
 const CI_TOKEN="test-token-for-isolated-deployment-only";
-const migration=["0001_releases.sql","0002_admin_sessions.sql","0003_admin_accounts.sql","0004_github_connection.sql","0005_security_limits.sql","0006_resource_metadata.sql"].map(x=>
+const migration=["0001_releases.sql","0002_admin_sessions.sql","0003_admin_accounts.sql","0004_github_connection.sql","0005_security_limits.sql"].map(x=>
   readFileSync(new URL("../migrations/"+x,import.meta.url),"utf8")).join("\n");
 const keys=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
 const access=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);

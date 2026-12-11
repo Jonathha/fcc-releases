@@ -47,7 +47,7 @@ export async function existingPublication(db,key) {
 export async function publishContent(db,data,snapshots,actor,k=crypto.randomUUID()) {
   assert(Array.isArray(snapshots)&&snapshots.length===data.paths.length&&snapshots.every((file,i)=>file.path===data.paths[i]),400,"Lote de recursos incompleto.");
   const statements=[
-    db.prepare("INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha,protocol) VALUES (?,'content',?,?,?,?,?,?,2) ON CONFLICT(publish_key) DO NOTHING RETURNING revision")
+    db.prepare("INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha) VALUES (?,'content',?,?,?,?,?,?) ON CONFLICT(publish_key) DO NOTHING RETURNING revision")
       .bind(k,data.mode,data.title,data.notes,data.minVersion,data.maxVersion,data.commit),
     ...snapshots.map(snapshot=>db.prepare("INSERT INTO release_files(revision,path,contents,size,sha256) SELECT revision,?,'',?,? FROM releases WHERE publish_key=? ON CONFLICT(revision,path) DO NOTHING")
       .bind(snapshot.path,snapshot.size,snapshot.sha256,k)),
@@ -134,7 +134,7 @@ async function bundleFor(db,version) {
 
 export async function publicUpdate(db,version,clientRevision,expectedSigner,protocol=1) {
   const [content,apk]=await Promise.all([
-    protocol===2?bundleFor(db,version):db.prepare("SELECT r.revision,r.mode,r.title,r.notes FROM releases r WHERE r.kind='content' AND r.protocol=1 AND r.removed_at IS NULL AND ? BETWEEN r.min_version AND r.max_version AND EXISTS (SELECT 1 FROM release_files f WHERE f.revision=r.revision AND f.path=?) ORDER BY r.revision DESC LIMIT 1").bind(version,PATH).first(),
+    protocol===2?bundleFor(db,version):db.prepare("SELECT r.revision,r.mode,r.title,r.notes FROM releases r WHERE r.kind='content' AND r.removed_at IS NULL AND ? BETWEEN r.min_version AND r.max_version AND EXISTS (SELECT 1 FROM release_files f WHERE f.revision=r.revision AND f.path=? AND f.contents<>'') ORDER BY r.revision DESC LIMIT 1").bind(version,PATH).first(),
     typeof expectedSigner==="string"&&/^[0-9a-f]{64}$/.test(expectedSigner)
       ? db.prepare("SELECT r.* FROM releases r JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url AND b.sha256=r.apk_sha256 AND b.size=r.apk_size AND b.commit_sha=r.commit_sha AND b.version_name=r.apk_name WHERE r.kind='apk' AND r.removed_at IS NULL AND ? BETWEEN r.min_version AND r.max_version AND r.apk_version > ? AND b.signer_sha256=? ORDER BY r.apk_version DESC,r.revision DESC LIMIT 1").bind(version,version,expectedSigner).first()
       : Promise.resolve(null),
@@ -148,7 +148,7 @@ export async function publicUpdate(db,version,clientRevision,expectedSigner,prot
 export async function readFile(db,revision,name) {
   const path=CONTENT_PATHS.find(candidate=>candidate==="updates/"+name);
   if(!path)return null;
-  const row=await db.prepare("SELECT f.contents,f.sha256,f.size FROM release_files f JOIN releases r ON r.revision=f.revision WHERE f.revision=? AND f.path=? AND r.protocol=1 AND r.removed_at IS NULL")
+  const row=await db.prepare("SELECT f.contents,f.sha256,f.size FROM release_files f JOIN releases r ON r.revision=f.revision WHERE f.revision=? AND f.path=? AND f.contents<>'' AND r.removed_at IS NULL")
     .bind(revision,path).first();
   if(row){
     const bytes=enc.encode(row.contents);

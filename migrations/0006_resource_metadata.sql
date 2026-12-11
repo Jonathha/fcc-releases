@@ -1,1 +1,0 @@
-ALTER TABLE releases ADD COLUMN protocol INTEGER NOT NULL DEFAULT 1 CHECK (protocol IN (1,2));
