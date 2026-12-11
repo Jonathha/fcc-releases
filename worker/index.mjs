@@ -1,7 +1,8 @@
 import {admin} from "./auth.mjs";
 import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
 import {HttpError,apkInput,assert,base64url,boundedBody,enc,queryInt,sameOrigin,verifyPublishedApk,verifySecret} from "./policy.mjs";
-import {adminList,previewApk,publicList,publicUpdate,publishApk,readPublishedApk,retract,saveBuiltApk} from "./store.mjs";
+import {verifiedBuild} from "./build-proof.mjs";
+import {adminList,approvedBuilds,directBuildRef,previewApk,previewDirectApk,publicList,publicUpdate,publishApk,publishDirectApk,readPublishedApk,retract,saveBuiltApk} from "./store.mjs";
 
 const RESPONSE_HEADERS={
   "X-Content-Type-Options":"nosniff",
@@ -75,10 +76,15 @@ export function makeHandler(fetcher=fetch) {
           if(localAuth)return json({ok:true,redirect:"/admin/login/"},200,{"Set-Cookie":await logout(req,env)});
           return json({ok:true,redirect:"/cdn-cgi/access/logout"});
         }
+        if(p==="/api/admin/apk/builds"){
+          if(m!=="GET")throw method();
+          return json(await approvedBuilds(env.DB,env.APK_CERT_SHA256));
+        }
         if(p==="/api/admin/apk/preview"){
           if(m!=="POST")throw method();
           sameOrigin(req);
-          const body=await boundedBody(req,2_000);
+          const body=await boundedBody(req,4_000);
+          if(body?.delivery==="direct")return json(await previewDirectApk(env.DB,body,env.APK_CERT_SHA256,u.origin));
           return json(await previewApk(env.DB,body?.url,env.APK_CERT_SHA256,fetcher));
         }
         if(p==="/api/admin/releases"){
@@ -87,6 +93,7 @@ export function makeHandler(fetcher=fetch) {
           sameOrigin(req);
           const body=await boundedBody(req);
           assert(body?.kind==="apk",400,"O painel aceita somente atualizações por APK.");
+          if(body.delivery==="direct")return json(await publishDirectApk(env.DB,body,email,env.APK_CERT_SHA256,u.origin),201);
           return json(await publishApk(env.DB,body,email,env.APK_CERT_SHA256,env.APK_STORE,fetcher),201);
         }
         const deleteMatch=/^\/api\/admin\/releases\/([0-9]+)$/.exec(p);
@@ -96,6 +103,13 @@ export function makeHandler(fetcher=fetch) {
           return json(await retract(env.DB,queryInt(deleteMatch[1],1),email,env.APK_STORE));
         }
         if(p.startsWith("/api/")||p==="/api/admin")throw missing();
+      }
+      if(p==="/api/internal/apk/proof"){
+        if(m!=="POST")throw method();
+        await enforcePublicLimit(req,env);
+        const raw=await verifiedBuild(await boundedBody(req,4_000),env.APK_BUILD_PUBLIC_KEY);
+        const data=apkInput(raw,env.APK_CERT_SHA256,()=>directBuildRef(raw.versionCode,raw.sha256));
+        return json(await saveBuiltApk(env.DB,data),201);
       }
       if(p==="/api/internal/apk"){
         if(m!=="POST")throw method();
@@ -109,7 +123,7 @@ export function makeHandler(fetcher=fetch) {
         if(m!=="GET")throw method();
         const version=queryInt(u.searchParams.get("versionCode"),1);
         const protocol=queryInt(u.searchParams.get("protocol")??"1",1);
-        assert(protocol<=3,400,"Protocolo de atualização não suportado.");
+        assert(protocol<=4,400,"Protocolo de atualização não suportado.");
         const clientRevision=queryInt(u.searchParams.get("revision")??"0",0);
         await enforcePublicLimit(req,env);
         return json(await sign(await publicUpdate(env.DB,version,env.APK_CERT_SHA256,u.origin,protocol,clientRevision),env));

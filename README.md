@@ -2,7 +2,7 @@
 
 Painel administrativo, catálogo público e API de distribuição de APKs do Free
 Claude Code. O Worker e as páginas vivem neste repositório. Metadados ficam no
-D1 e os APKs publicados são baixados do GitHub e armazenados no R2 privado.
+D1. Para novas ofertas, o aplicativo baixa o APK da hospedagem escolhida pelo administrador. O R2 continua apenas para as publicações antigas do site.
 
 ## Provisionamento
 
@@ -13,8 +13,9 @@ D1 e os APKs publicados são baixados do GitHub e armazenados no R2 privado.
 - Configure `APK_CERT_SHA256` com a impressão digital oficial do certificado
   Android, em 64 dígitos hexadecimais minúsculos.
 - Configure os Secrets `UPDATE_SIGNING_JWK`, com a chave privada ECDSA P-256
-  que assina manifestos, e `APK_PUBLISHER_TOKEN`, com um token aleatório de ao
-  menos 32 caracteres usado apenas pelo pipeline de APK.
+  que assina manifestos. O registro de novas compilações usa a assinatura da própria build,
+  validada pela chave pública `APK_BUILD_PUBLIC_KEY` na configuração do Worker.
+  O fluxo legado via GitHub ainda usa `APK_PUBLISHER_TOKEN`, se configurado.
 - Configure o acesso administrativo por Cloudflare Access ou pelo modo de
   senha descrito abaixo. O painel deve exigir MFA ou senha forte e aleatória.
 
@@ -41,41 +42,34 @@ expiração e e-mail do token. Sem configuração, o painel falha fechado.
 ## Publicar um APK
 
 1. Compile e assine o APK com o código de versão e certificado oficiais.
-2. Publique o APK em uma GitHub Release pública de
-   `Jonathha/fcc-releases`.
-3. O pipeline oficial valida pacote, versão, certificado, tamanho e SHA-256 e
-   registra esses metadados em `POST /api/internal/apk` usando
-   `APK_PUBLISHER_TOKEN`.
-4. Copie a URL exata do asset `.apk`, abra o painel e valide o link.
-5. Informe o título, as notas e a menor versão compatível, depois publique.
+2. A Action assina os metadados da compilação com a keystore do APK e registra a
+   prova em `POST /api/internal/apk/proof`. O Worker verifica a assinatura pela
+   chave pública fixada. O registro não publica nada.
+3. Hospede o APK exato em qualquer serviço que forneça um link HTTPS direto,
+   estável e sem login. O painel não baixa o arquivo para testar o link.
+4. No painel, escolha a compilação e cole o link. Confira, informe o título,
+   as notas e a menor versão compatível e confirme a publicação.
 
-O Worker confirma a URL contra a release pública e contra o registro assinado
-pelo pipeline. Ele baixa o APK do GitHub e grava os bytes no R2 antes de criar a
-oferta no D1. O celular consulta o manifesto assinado e baixa o APK pelo próprio
-site. SHA-256, pacote, versão e certificado são conferidos antes de abrir o
-instalador Android. A instalação pede confirmação do usuário.
+O site entrega um manifesto assinado com a URL e os dados da compilação
+oficial. O app baixa da origem escolhida e exige o mesmo tamanho, SHA-256,
+pacote, versão e certificado antes de abrir o instalador Android. Uma URL
+que devolve outro arquivo não instala. O catálogo público não exibe a
+URL da hospedagem e a retirada interrompe novas ofertas.
 
-O endpoint público do APK exige uma oferta ativa que corresponda ao código de
-versão e ao SHA-256. Retirar uma oferta remove o objeto do R2 e impede novos
-downloads. O catálogo público não revela a URL do GitHub nem lista versões
-retiradas.
-
-Clientes anteriores ao protocolo 3 recebem temporariamente a URL original do
-GitHub para permitir a migração inicial do app instalado. O APK com protocolo 3
-usa o arquivo hospedado pelo site. Clientes antigos de conteúdo recebem uma
-retirada assinada das duas configurações remotas legadas. A migração D1 0006
-remove os registros antigos de revisão de conteúdo e as tabelas da conexão
-GitHub que eram exclusivas daquele recurso.
+As ofertas diretas exigem protocolo 4 (app 1.2 ou posterior).
+A versão anterior conserva as ofertas, o transporte e a compatibilidade antigos
+(protocolo até 3). O modo direto reaproveita as tabelas existentes do D1;
+não há migração nova nem retirada de ofertas antigas.
 
 ## Manifesto e integridade
 
-`GET /api/v1/update?versionCode=132&protocol=3` retorna `{payload,signature}`.
+`GET /api/v1/update?versionCode=132&protocol=4` retorna `{payload,signature}`.
 O `payload` é JSON UTF-8 assinado com ECDSA P-256 e SHA-256. Ele identifica a
 versão Android de destino, a janela de validade e, quando disponível, a URL do
-APK no próprio Worker, seu tamanho, SHA-256 e certificado autorizado.
+APK, seu tamanho, SHA-256 e certificado autorizado.
 
-O APK permanece privado no R2. A URL pública do site só entrega um objeto
-quando o D1 contém uma publicação ativa com o mesmo código e hash. O aplicativo
+O endpoint R2 permanece disponível para publicações antigas ativas. As novas
+ofertas diretas não usam o bucket. O aplicativo
 valida o manifesto com a chave pública embutida no build e verifica novamente o
 arquivo inteiro e a identidade do pacote antes de chamar o instalador do
 Android.

@@ -17,6 +17,12 @@ const signing=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},
 const accessKey=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,
   publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
 const accessJwk={...await crypto.subtle.exportKey("jwk",accessKey.publicKey),kid:"test"};
+const buildPublic=base64url(await crypto.subtle.exportKey("spki",accessKey.publicKey));
+async function proof(build) {
+  const raw=JSON.stringify(build);
+  const signature=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",accessKey.privateKey,enc.encode("FCC-build-v1\n"+raw));
+  return {payload:base64url(enc.encode(raw)),signature:base64url(signature)};
+}
 const updateJwk=await crypto.subtle.exportKey("jwk",signing.privateKey);
 const TEAM="https://fcc-test.cloudflareaccess.com", AUD="test-fcc-releases-admin", EMAIL="owner@example.test";
 
@@ -74,7 +80,7 @@ function fixture(){
     throw new Error("Unexpected request to "+url);
   };
   const env={DB:database(),APK_STORE,ADMIN_EMAIL:EMAIL,ACCESS_TEAM_ORIGIN:TEAM,ACCESS_AUD:AUD,
-    UPDATE_SIGNING_JWK:JSON.stringify(updateJwk),APK_PUBLISHER_TOKEN:TOKEN,APK_CERT_SHA256:SIGNER,
+    UPDATE_SIGNING_JWK:JSON.stringify(updateJwk),APK_PUBLISHER_TOKEN:TOKEN,APK_BUILD_PUBLIC_KEY:buildPublic,APK_CERT_SHA256:SIGNER,
     PUBLIC_RATE_LIMIT:{limit:async()=>({success:true})},
     ASSETS:{fetch:async request=>new Response(new URL(request.url).pathname)}};
   const handler=makeHandler(fetcher);
@@ -154,4 +160,55 @@ test("retraction stops new offers and deletes the private APK object",async()=>{
   assert.equal(objects.size,0);
   assert.equal((await request(`/api/v1/apk/${NEXT_VERSION}/${APK_HASH}`)).status,404);
   assert.equal((await manifest(await request(`/api/v1/update?versionCode=${VERSION}&protocol=3`))).apk,null);
+});
+
+test("direct APK offers do not fetch the source or use R2 and preserve legacy clients",async()=>{
+  const {request, objects, calls}=fixture();
+  const build={delivery:"direct",versionCode:NEXT_VERSION,versionName:"1.2",sha256:APK_HASH,
+    size:APK.length,signerSha256:SIGNER,commit:COMMIT};
+  const source="https://releases.downloads-fcc.org/assets/fcc.apk?download=1";
+  const signed=await proof(build);
+  assert.equal((await request("/api/internal/apk/proof",{method:"POST",body:{
+    ...signed,payload:base64url(enc.encode(JSON.stringify({...build,sha256:"0".repeat(64)})))}})).status,401);
+  assert.equal((await request("/api/internal/apk/proof",{method:"POST",body:signed})).status,201);
+  assert.equal((await request("/api/internal/apk/proof",{method:"POST",body:signed})).status,201);
+  assert.equal((await request("/api/admin/apk/builds")).status,401);
+  const builds=await (await request("/api/admin/apk/builds",{auth:true})).json();
+  assert.equal(builds.builds[0].versionCode,NEXT_VERSION);
+  const input={delivery:"direct",url:source,versionCode:NEXT_VERSION};
+  const preview=await request("/api/admin/apk/preview",{auth:true,method:"POST",body:input});
+  assert.equal(preview.status,200);
+  assert.equal((await preview.json()).host,"releases.downloads-fcc.org");
+  const wrong=await request("/api/admin/releases",{auth:true,method:"POST",body:{...input,kind:"apk",title:"APK",minVersion:120,sha256:"0".repeat(64)}});
+  assert.equal(wrong.status,409);
+  const publication={...input,kind:"apk",title:"APK",minVersion:120,sha256:APK_HASH,
+    requestId:"351fff09-f6c5-4cca-a5af-64dcd989bcfa"};
+  const offer=await request("/api/admin/releases",{auth:true,method:"POST",body:publication});
+  assert.equal(offer.status,201);
+  const published=await offer.json();
+  assert.deepEqual(await (await request("/api/admin/releases",{auth:true,method:"POST",body:publication})).json(),published);
+  assert.equal((await manifest(await request(`/api/v1/update?versionCode=${VERSION}&protocol=4`))).apk.url,source);
+  for(const protocol of [1,2,3]){
+    assert.equal((await manifest(await request(`/api/v1/update?versionCode=${VERSION}&protocol=${protocol}`))).apk,null);
+  }
+  assert.equal((await request(`/api/v1/apk/${NEXT_VERSION}/${APK_HASH}`)).status,404);
+  assert.equal((await (await request("/api/v1/releases")).text()).includes("downloads-fcc.org"),false);
+  assert.equal((await request(`/api/admin/releases/${published.revision}`,{auth:true,method:"DELETE"})).status,200);
+  assert.equal((await manifest(await request(`/api/v1/update?versionCode=${VERSION}&protocol=4`))).apk,null);
+  assert.equal(objects.size,0);
+  assert.ok(calls.every(url=>url===TEAM+"/cdn-cgi/access/certs"));
+});
+
+test("direct sources reject unsafe links and unregistered packages before offering anything",async()=>{
+  const {request}=fixture();
+  const urls=["http://downloads-fcc.org/app.apk","https://127.1/app.apk","https://[::1]/app.apk",
+    "https://foo.local/app.apk","https://files.home.arpa/app.apk",
+    "https://a:b@downloads-fcc.org/app.apk","https://downloads-fcc.org:8080/app.apk",
+    "https://downloads-fcc.org/app.apk#section",SITE+"/another-endpoint"];
+  for(const url of urls){
+    const result=await request("/api/admin/apk/preview",{auth:true,method:"POST",body:{delivery:"direct",versionCode:NEXT_VERSION,url}});
+    assert.equal(result.status,400,url);
+  }
+  assert.equal((await request("/api/admin/apk/preview",{auth:true,method:"POST",body:{
+    delivery:"direct",versionCode:NEXT_VERSION,url:"https://cdn-downloads.org/d/opaque"}})).status,404);
 });

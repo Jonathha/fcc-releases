@@ -112,7 +112,7 @@ export function apkUrl(value) {
   return raw;
 }
 
-export function apkInput(raw, expectedSigner) {
+export function apkInput(raw, expectedSigner, normalizeUrl = apkUrl) {
   assert(raw && typeof raw === "object" && !Array.isArray(raw), 400, "Objeto inválido.");
   const signer = safeHash(raw.signerSha256);
   assert(typeof expectedSigner === "string" && signer === expectedSigner, 400, "O certificado do APK não está autorizado.");
@@ -120,7 +120,7 @@ export function apkInput(raw, expectedSigner) {
   return {
     versionCode: int(raw.versionCode, 1),
     versionName: string(raw.versionName, 1, 50),
-    url: apkUrl(raw.url),
+    url: normalizeUrl(raw.url),
     sha256: safeHash(raw.sha256),
     size: int(raw.size, 1, 250_000_000),
     signer,

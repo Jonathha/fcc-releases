@@ -5,9 +5,12 @@ const form = $('#draft-form');
 const dialog = $('#confirm-dialog');
 const notice = $('#dashboard-notice');
 const submit = $('#save-draft');
+const verify = $('#verify-apk');
+const apkUrl = $('#apk-url');
+const apkBuild = $('#apk-build');
 const pages = [...document.querySelectorAll('.panel')];
 const nav = [...document.querySelectorAll('[data-page]')];
-const state = { rows: [], nextBefore: null, filter: 'all', preview: null, busy: false, authorized: false };
+const state = { rows: [], nextBefore: null, filter: 'all', preview: null, checking: false, checkId: 0, busy: false, authorized: false };
 
 function feedback(message, error = false) {
   notice.textContent = message;
@@ -150,41 +153,82 @@ async function removeRelease(row) {
   }
 }
 
+function resetPreview() {
+  state.checkId += 1;
+  state.preview = null;
+  state.checking = false;
+  submit.disabled = true;
+  verify.disabled = !apkBuild.value || state.busy;
+  $('#apk-summary').hidden = true;
+  $('#apk-status').textContent = 'Confira o link e a compilação antes de publicar.';
+}
+
+async function loadBuilds() {
+  try {
+    const { builds } = await api('/api/admin/apk/builds');
+    if (!Array.isArray(builds)) throw new Error('Não foi possível consultar as compilações.');
+    const current = apkBuild.value;
+    const selected = builds.find(build => String(build.versionCode) === current) ??
+      (builds.length === 1 ? builds[0] : null);
+    apkBuild.replaceChildren(el('option', builds.length ? 'Selecione a compilação' : 'Nenhum APK novo cadastrado'));
+    apkBuild.options[0].value = '';
+    for (const build of builds) {
+      const option = el('option', `${build.versionName} · código ${build.versionCode}`);
+      option.value = String(build.versionCode);
+      apkBuild.append(option);
+    }
+    apkBuild.value = selected ? String(selected.versionCode) : '';
+    apkBuild.disabled = builds.length === 0;
+    resetPreview();
+    if (!builds.length) $('#apk-status').textContent = 'Cadastre a próxima compilação assinada antes de publicar.';
+  } catch (error) {
+    apkBuild.replaceChildren(el('option', 'Compilações indisponíveis'));
+    apkBuild.options[0].value = '';
+    apkBuild.disabled = true;
+    verify.disabled = true;
+    if (!goToLogin(error)) $('#apk-status').textContent = error.message;
+  }
+}
+
 async function verifyApk() {
-  if (state.busy) return;
-  const url = $('#apk-url').value.trim();
-  $('#apk-status').textContent = 'Validando a publicação do GitHub…';
+  if (state.busy || state.checking || !apkBuild.reportValidity() || !apkUrl.reportValidity()) return;
+  const url = apkUrl.value.trim();
+  const versionCode = Number(apkBuild.value);
+  const checkId = ++state.checkId;
+  state.checking = true;
+  verify.disabled = true;
+  $('#apk-status').textContent = 'Conferindo o link e a compilação…';
   $('#apk-summary').hidden = true;
   state.preview = null;
   submit.disabled = true;
   try {
     const preview = await api('/api/admin/apk/preview', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delivery: 'direct', url, versionCode }),
     });
+    if (checkId !== state.checkId) return;
     state.preview = { ...preview, url };
-    $('#apk-status').textContent = 'APK assinado confirmado. O site fará o download durante a publicação.';
+    $('#apk-status').textContent = 'Link e compilação prontos. O app confere o arquivo no download.';
     $('#apk-summary').replaceChildren(
+      el('p', `Hospedagem: ${preview.host}`),
       el('p', `Versão ${preview.versionName} · código ${preview.versionCode}`),
       el('p', `SHA-256 ${preview.sha256}`),
-      el('p', `Tamanho ${new Intl.NumberFormat('pt-BR').format(preview.size)} bytes`),
     );
     $('#apk-summary').hidden = false;
     submit.disabled = false;
   } catch (error) {
-    $('#apk-status').textContent = error.message;
-    if (goToLogin(error)) return;
+    if (checkId === state.checkId && !goToLogin(error)) $('#apk-status').textContent = error.message;
+  } finally {
+    if (checkId === state.checkId) {
+      state.checking = false;
+      verify.disabled = !apkBuild.value;
+    }
   }
 }
 
-$('#verify-apk').addEventListener('click', verifyApk);
-$('#apk-url').addEventListener('input', () => {
-  state.preview = null;
-  submit.disabled = true;
-  $('#apk-summary').hidden = true;
-  $('#apk-status').textContent = 'Valide o link para conferir a versão, o certificado e o hash.';
-});
+verify.addEventListener('click', verifyApk);
+apkUrl.addEventListener('input', resetPreview);
+apkBuild.addEventListener('change', resetPreview);
 
 async function publicationRequest(data) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)));
@@ -211,17 +255,20 @@ form.addEventListener('submit', async event => {
     return draftError('A versão inicial precisa ser anterior ao código do APK novo.');
   }
   const maxVersion = apk.versionCode - 1;
-  const requestData = { kind: 'apk', url: apk.url, title, notes, minVersion, maxVersion };
+  const requestData = { kind: 'apk', delivery: 'direct', url: apk.url, versionCode: apk.versionCode, sha256: apk.sha256, title, notes, minVersion, maxVersion };
   if (!await confirmPublish({
     title: 'Publicar atualização por APK?',
-    message: 'O site vai baixar o asset validado do GitHub e disponibilizá-lo ao aplicativo.',
-    preview: `${title}\nVersão ${apk.versionName} · código ${apk.versionCode}\nCompatível com versões ${minVersion} a ${maxVersion}\n${apk.url}`,
+    message: 'O site vai informar o link ao aplicativo. A versão do app precisa ter suporte a links diretos.',
+    preview: `${title}\nVersão ${apk.versionName} · código ${apk.versionCode}\nCompatível com versões ${minVersion} a ${maxVersion}\nHospedagem: ${apk.host}`,
     action: 'Publicar APK',
   })) return;
 
   state.busy = true;
+  apkUrl.readOnly = true;
+  apkBuild.disabled = true;
+  verify.disabled = true;
   submit.disabled = true;
-  submit.textContent = 'Baixando e publicando…';
+  submit.textContent = 'Publicando…';
   try {
     const request = await publicationRequest(requestData);
     const result = await api('/api/admin/releases', {
@@ -231,17 +278,17 @@ form.addEventListener('submit', async event => {
     try { sessionStorage.removeItem(request.key); } catch {}
     if (!Number.isInteger(result.revision)) throw new Error('Não foi possível confirmar a publicação. Confira o histórico antes de tentar de novo.');
     form.reset();
-    state.preview = null;
-    $('#apk-summary').hidden = true;
-    $('#apk-status').textContent = 'Cole o link publicado no GitHub e valide antes de publicar.';
-    submit.disabled = true;
+    resetPreview();
     feedback(`Atualização ${result.revision} publicada.`);
     location.hash = 'atualizacoes';
-    await loadReleases();
+    await Promise.all([loadReleases(), loadBuilds()]);
   } catch (error) {
     if (!goToLogin(error)) draftError(error.message);
   } finally {
     state.busy = false;
+    apkUrl.readOnly = false;
+    apkBuild.disabled = apkBuild.options.length < 2;
+    verify.disabled = !apkBuild.value;
     submit.textContent = 'Revisar publicação';
     submit.disabled = !state.preview;
   }
@@ -263,7 +310,7 @@ async function start() {
     $('#session').className = 'badge good';
     $('#signout').disabled = false;
     route();
-    await loadReleases();
+    await Promise.all([loadReleases(), loadBuilds()]);
   } catch (error) {
     if (!goToLogin(error)) feedback(error.message, true);
   }

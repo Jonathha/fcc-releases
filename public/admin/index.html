@@ -35,12 +35,14 @@
      <section class="card stack" aria-label="Histórico de publicação"><div class="segmented" aria-label="Filtrar atualizações" id="filters"><button type="button" aria-pressed="true" data-filter="all">Todas</button><button type="button" data-filter="published" aria-pressed="false">Publicadas</button><button type="button" data-filter="removed" aria-pressed="false">Retiradas</button></div><div id="all-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div><button type="button" class="button secondary more-button" id="more-releases" hidden>Carregar atualizações anteriores</button></section>
    </section>
    <section id="nova" class="panel" hidden>
-     <div class="section-heading"><div><a href="#visao-geral" class="quiet-link">Voltar para o painel</a><h1 tabindex="-1">Nova atualização por APK</h1><p class="lede">Informe o link do APK assinado publicado no GitHub.</p></div></div>
+     <div class="section-heading"><div><a href="#visao-geral" class="quiet-link">Voltar para o painel</a><h1 tabindex="-1">Nova atualização por APK</h1><p class="lede">Escolha um APK oficial e informe de onde o aplicativo vai baixá-lo.</p></div></div>
      <form class="stack" id="draft-form">
-       <section class="card stack" aria-labelledby="apk-title"><h2 id="apk-title">APK publicado</h2>
-         <label>Link do asset APK no GitHub<input name="url" id="apk-url" type="url" required maxlength="500" autocomplete="url" placeholder="https://github.com/Jonathha/fcc-releases/releases/download/..."></label>
-         <button type="button" class="button secondary" id="verify-apk">Validar link</button>
-         <p id="apk-status" class="hint" aria-live="polite">O painel valida o arquivo e baixa o APK para distribuí-lo pelo site.</p>
+       <section class="card stack" aria-labelledby="apk-title"><h2 id="apk-title">Arquivo da atualização</h2>
+         <label>Compilação assinada<select name="versionCode" id="apk-build" required><option value="">Consultando compilações…</option></select></label>
+         <label>Link direto do APK<input name="url" id="apk-url" type="url" required maxlength="2048" autocomplete="url" placeholder="https://arquivos.exemplo.com/free-claude-code.apk" aria-describedby="apk-link-help"></label>
+         <p id="apk-link-help" class="hint">Use qualquer hospedagem HTTPS que entregue o APK direto e sem pedir login. O celular baixa e verifica o arquivo; o site não faz o download.</p>
+         <button type="button" class="button secondary" id="verify-apk" disabled>Conferir link</button>
+         <p id="apk-status" class="hint" aria-live="polite">Confira o link e a compilação antes de publicar.</p>
          <div id="apk-summary" class="picked-list" hidden></div>
        </section>
        <section class="card stack" aria-labelledby="details-title"><h2 id="details-title">Detalhes da oferta</h2>
