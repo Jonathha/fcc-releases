@@ -95,24 +95,12 @@ export async function previewDirectApk(db, raw, expectedSigner, origin) {
 }
 
 export async function publishDirectApk(db, raw, actor, expectedSigner, origin) {
-  let automaticKey;
-  if (raw.versionCode === undefined && raw.sha256 === undefined) {
-    const url = apkSource(raw.url, origin);
-    automaticKey = await publicationKey({ kind: "latest", url, title: raw.title, notes: raw.notes }, actor, raw.requestId);
-    const previous = await existingPublication(db, automaticKey);
-    if (previous) return { revision: previous.revision };
-    const latest = await db.prepare(`SELECT version_code, sha256 FROM built_apks
-      WHERE signer_sha256=? AND version_code>1 AND url=('urn:fcc:build:' || version_code || ':' || sha256)
-      ORDER BY version_code DESC LIMIT 1`).bind(officialSigner(expectedSigner)).first();
-    assert(latest, 404, "Nenhum APK assinado disponível para publicação.");
-    raw = { ...raw, versionCode: latest.version_code, sha256: latest.sha256, minVersion: 1, maxVersion: latest.version_code - 1 };
-  }
   const { row, url } = await directBuild(db, raw, expectedSigner, origin);
   const version = row.version_code;
   assert(raw.sha256 === row.sha256, 409, "A compilação mudou. Recarregue o painel.");
   const data = releaseFields({ ...raw, maxVersion: raw.maxVersion ?? version - 1 });
   assert(data.maxVersion < version, 400, "O APK novo deve ter número interno maior do que cada versão alvo.");
-  const key = automaticKey ?? await publicationKey({ ...data, kind: "apk-direct", version, url, sha256: row.sha256 }, actor, raw.requestId);
+  const key = await publicationKey({ ...data, kind: "apk-direct", version, url, sha256: row.sha256 }, actor, raw.requestId);
   const previous = await existingPublication(db, key);
   if (previous) return { revision: previous.revision };
   // The official build stays immutable. The download URL is separate so older
@@ -129,7 +117,7 @@ export async function publishDirectApk(db, raw, actor, expectedSigner, origin) {
     audit(db, "publish", key, actor),
   ]);
   const release = result.results[0] ?? await existingPublication(db, key);
-  assert(release, 409, "Esse APK já foi publicado ou a compilação mudou. Confira o histórico.");
+  assert(release, 409, "Essa versão não está mais disponível. Escolha outra versão.");
   return { revision: release.revision };
 }
 

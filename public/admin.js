@@ -5,6 +5,8 @@ const form = $('#draft-form');
 const dialog = $('#confirm-dialog');
 const notice = $('#dashboard-notice');
 const submit = $('#save-draft');
+const version = $('#apk-build');
+const versionStatus = $('#apk-status');
 const apkUrl = $('#apk-url');
 const pages = [...document.querySelectorAll('.panel')];
 const nav = [...document.querySelectorAll('[data-page]')];
@@ -152,9 +154,32 @@ async function removeRelease(row) {
 }
 
 function updateSubmit() {
-  submit.disabled = state.busy || !apkUrl.value.trim();
+  submit.disabled = state.busy || !version.value || !apkUrl.value.trim();
 }
 
+async function loadVersions() {
+  version.disabled = true;
+  version.replaceChildren(new Option('Carregando versões…', ''));
+  updateSubmit();
+  try {
+    const { builds } = await api('/api/admin/apk/builds');
+    version.replaceChildren(new Option(builds.length ? 'Escolha a versão' : 'Nenhuma versão disponível', ''));
+    for (const build of builds) {
+      const option = new Option(`${build.versionName} · código ${build.versionCode}`, String(build.versionCode));
+      option.dataset.hash = build.sha256;
+      version.add(option);
+    }
+    if (builds.length === 1) version.selectedIndex = 1;
+    versionStatus.textContent = builds.length ? '' : 'Cadastre uma nova compilação assinada. Versões já publicadas não aparecem aqui.';
+  } catch (error) {
+    version.replaceChildren(new Option('Versões indisponíveis', ''));
+    if (!goToLogin(error)) versionStatus.textContent = error.message;
+  }
+  version.disabled = version.options.length < 2 || state.busy;
+  updateSubmit();
+}
+
+version.addEventListener('change', updateSubmit);
 apkUrl.addEventListener('input', updateSubmit);
 
 async function publicationRequest(data) {
@@ -175,9 +200,14 @@ form.addEventListener('submit', async event => {
   const title = String(data.get('title') ?? '').trim();
   const notes = String(data.get('notes') ?? '').trim();
   if (!title) return draftError('Preencha o título.');
-  const requestData = { kind: 'apk', delivery: 'direct', url: apkUrl.value.trim(), title, notes };
+  if (!version.value) return draftError('Escolha a versão do APK.');
+  const requestData = {
+    kind: 'apk', delivery: 'direct', url: apkUrl.value.trim(), title, notes,
+    versionCode: Number(version.value), sha256: version.selectedOptions[0].dataset.hash, minVersion: 1,
+  };
 
   state.busy = true;
+  version.disabled = true;
   apkUrl.readOnly = true;
   submit.disabled = true;
   submit.textContent = 'Publicando…';
@@ -193,11 +223,13 @@ form.addEventListener('submit', async event => {
     updateSubmit();
     feedback(`Atualização ${result.revision} publicada.`);
     location.hash = 'atualizacoes';
-    await loadReleases();
+    await Promise.all([loadReleases(), loadVersions()]);
   } catch (error) {
+    if (error.status === 409) await loadVersions();
     if (!goToLogin(error)) draftError(error.message);
   } finally {
     state.busy = false;
+    version.disabled = version.options.length < 2;
     apkUrl.readOnly = false;
     submit.textContent = 'Publicar';
     updateSubmit();
@@ -220,7 +252,7 @@ async function start() {
     $('#session').className = 'badge good';
     $('#signout').disabled = false;
     route();
-    await loadReleases();
+    await Promise.all([loadReleases(), loadVersions()]);
   } catch (error) {
     if (!goToLogin(error)) feedback(error.message, true);
   }

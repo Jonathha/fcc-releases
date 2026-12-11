@@ -178,11 +178,12 @@ test("direct APK offers do not fetch the source or use R2 and preserve legacy cl
   const input={delivery:"direct",url:source,versionCode:NEXT_VERSION};
   const wrong=await request("/api/admin/releases",{auth:true,method:"POST",body:{...input,kind:"apk",title:"APK",minVersion:120,sha256:"0".repeat(64)}});
   assert.equal(wrong.status,409);
-  const publication={delivery:"direct",url:source,kind:"apk",title:"APK",
+  const publication={...input,kind:"apk",title:"APK",minVersion:1,sha256:builds.builds[0].sha256,
     requestId:"351fff09-f6c5-4cca-a5af-64dcd989bcfa"};
   const offer=await request("/api/admin/releases",{auth:true,method:"POST",body:publication});
   assert.equal(offer.status,201);
   const published=await offer.json();
+  assert.deepEqual((await (await request("/api/admin/apk/builds",{auth:true})).json()).builds,[]);
   assert.deepEqual(await (await request("/api/admin/releases",{auth:true,method:"POST",body:publication})).json(),published);
   assert.equal((await manifest(await request(`/api/v1/update?versionCode=${VERSION}&protocol=4`))).apk.url,source);
   for(const protocol of [1,2,3]){

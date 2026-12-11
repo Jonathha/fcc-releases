@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
-<script type="module" src="/admin.js?v=direct2"></script>
+<script type="module" src="/admin.js?v=versions3"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -35,9 +35,11 @@
      <section class="card stack" aria-label="Histórico de publicação"><div class="segmented" aria-label="Filtrar atualizações" id="filters"><button type="button" aria-pressed="true" data-filter="all">Todas</button><button type="button" data-filter="published" aria-pressed="false">Publicadas</button><button type="button" data-filter="removed" aria-pressed="false">Retiradas</button></div><div id="all-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div><button type="button" class="button secondary more-button" id="more-releases" hidden>Carregar atualizações anteriores</button></section>
    </section>
    <section id="nova" class="panel" hidden>
-     <div class="section-heading"><div><a href="#visao-geral" class="quiet-link">Voltar para o painel</a><h1 tabindex="-1">Nova atualização por APK</h1><p class="lede">Cole o link do APK da última compilação assinada.</p></div></div>
+     <div class="section-heading"><div><a href="#visao-geral" class="quiet-link">Voltar para o painel</a><h1 tabindex="-1">Nova atualização por APK</h1><p class="lede">Escolha a versão e cole o link do APK correspondente.</p></div></div>
      <form class="stack" id="draft-form">
        <section class="card stack" aria-labelledby="apk-title"><h2 id="apk-title">Arquivo da atualização</h2>
+         <label>Versão do APK<select name="versionCode" id="apk-build" required disabled><option value="">Carregando versões…</option></select></label>
+         <p id="apk-status" class="hint" role="status"></p>
          <label>Link direto do APK<input name="url" id="apk-url" type="text" inputmode="url" required maxlength="2048" autocomplete="url" placeholder="https://arquivos.exemplo.com/free-claude-code.apk" aria-describedby="apk-link-help"></label>
          <p id="apk-link-help" class="hint">Use um link HTTPS de download direto, sem login.</p>
        </section>
