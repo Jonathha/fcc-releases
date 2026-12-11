@@ -562,6 +562,7 @@ test("protocol 2 publishes atomic resource batches, preserves omitted resources 
   const initial=await bundle();
   assert.equal(initial.schema,2);
   assert.equal(initial.content.files.length,2);
+  assert.deepEqual(initial.content.withdrawn,[]);
   assert.ok(initial.content.files.every(f=>f.revision===revision));
   for(const file of initial.content.files){
     const resp=await req(file.url);
@@ -581,8 +582,11 @@ test("protocol 2 publishes atomic resource batches, preserves omitted resources 
   const removed=await bundle();
   assert.equal(removed.content.revision,newer);
   assert.deepEqual(removed.content.files.map(f=>f.path),["updates/home.json"]);
+  assert.deepEqual(removed.content.withdrawn,[{path:"updates/interface.json",revision:newer}]);
   assert.equal((await req("/api/admin/releases/"+revision,{method:"DELETE",auth:true})).status,200);
-  assert.deepEqual((await bundle()).content.files,[]);
+  const cleared=(await bundle()).content;
+  assert.deepEqual(cleared.files,[]);
+  assert.deepEqual(cleared.withdrawn,[{path:"updates/home.json",revision},{path:"updates/interface.json",revision:newer}]);
   assert.equal((await legacy()).content,null);
   assert.equal((await publish({paths:["updates/interface.json","updates/interface.json"]})).status,400);
   assert.equal((await publish({paths:["updates/unknown.json"]})).status,400);
