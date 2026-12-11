@@ -6,14 +6,10 @@ const dialog = $('#confirm-dialog');
 const notice = $('#dashboard-notice');
 const submit = $('#save-draft');
 const version = $('#apk-build');
-const versionStatus = $('#apk-status');
 const apkUrl = $('#apk-url');
-const reloadBuilds = $('#reload-builds');
-const importBuild = $('#import-build');
-const proof = $('#build-proof');
 const pages = [...document.querySelectorAll('.panel')];
 const nav = [...document.querySelectorAll('[data-page]')];
-const state = { rows: [], nextBefore: null, filter: 'all', busy: false, loadingVersions: false, authorized: false };
+const state = { rows: [], nextBefore: null, filter: 'all', busy: false, authorized: false };
 
 function feedback(message, error = false) {
   notice.textContent = message;
@@ -157,58 +153,9 @@ async function removeRelease(row) {
 }
 
 function updateSubmit() {
-  reloadBuilds.disabled = importBuild.disabled = !state.authorized || state.busy || state.loadingVersions;
-  submit.disabled = state.busy || state.loadingVersions || !version.value || !apkUrl.value.trim();
+  submit.disabled = !state.authorized || state.busy;
 }
 
-async function loadVersions(file = null) {
-  if (state.loadingVersions) return;
-  state.loadingVersions = true;
-  const previous = version.value;
-  versionStatus.textContent = file ? 'Verificando assinatura…' : '';
-  version.disabled = true;
-  version.replaceChildren(new Option('Carregando versões…', ''));
-  updateSubmit();
-  try {
-    let selected = previous;
-    if (file) {
-      if (file.size > 4000) throw new Error('Escolha o arquivo build-proof.json da compilação.');
-      const body = await file.text();
-      await api('/api/internal/apk/proof', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
-      });
-      const payload = JSON.parse(body).payload.replace(/-/g, '+').replace(/_/g, '/');
-      selected = String(JSON.parse(atob(payload)).versionCode);
-    }
-    const { builds } = await api('/api/admin/apk/builds');
-    version.replaceChildren(new Option(builds.length ? 'Escolha a versão' : 'Nenhuma versão disponível', ''));
-    for (const build of builds) {
-      const option = new Option(`${build.versionName} · código ${build.versionCode}`, String(build.versionCode));
-      option.dataset.hash = build.sha256;
-      version.add(option);
-    }
-    version.value = selected;
-    if (!version.value) version.selectedIndex = !file && builds.length === 1 ? 1 : 0;
-    versionStatus.textContent = builds.length ? '' : 'Cadastre uma nova compilação assinada. Versões já publicadas não aparecem aqui.';
-    if (file) versionStatus.textContent = version.value ? 'Versão verificada. Confira o link do APK antes de publicar.' : 'Versão registrada, mas fora da lista disponível. Confira o histórico de publicações.';
-  } catch (error) {
-    version.replaceChildren(new Option('Versões indisponíveis', ''));
-    if (file || !goToLogin(error)) versionStatus.textContent = error.message;
-  }
-  state.loadingVersions = false;
-  version.disabled = version.options.length < 2 || state.busy;
-  updateSubmit();
-}
-
-reloadBuilds.addEventListener('click', () => loadVersions());
-importBuild.addEventListener('click', () => proof.click());
-proof.addEventListener('change', () => {
-  const file = proof.files[0];
-  proof.value = '';
-  if (file && !state.busy) loadVersions(file);
-});
-version.addEventListener('change', updateSubmit);
-apkUrl.addEventListener('input', updateSubmit);
 
 async function publicationRequest(data) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)));
@@ -222,16 +169,15 @@ async function publicationRequest(data) {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (state.busy) return;
+  if (!state.authorized || state.busy) return;
   draftError('');
   const data = new FormData(form);
   const title = String(data.get('title') ?? '').trim();
   const notes = String(data.get('notes') ?? '').trim();
   if (!title) return draftError('Preencha o título.');
-  if (!version.value) return draftError('Escolha a versão do APK.');
   const requestData = {
-    kind: 'apk', delivery: 'direct', url: apkUrl.value.trim(), title, notes,
-    versionCode: Number(version.value), sha256: version.selectedOptions[0].dataset.hash, minVersion: 1,
+    kind: 'apk', delivery: 'manual', url: apkUrl.value.trim(), title, notes,
+    versionCode: Number(version.value), versionName: data.get('versionName').trim(),
   };
 
   state.busy = true;
@@ -242,7 +188,7 @@ form.addEventListener('submit', async event => {
   try {
     const request = await publicationRequest(requestData);
     const result = await api('/api/admin/releases', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', signal: AbortSignal.timeout?.(120000), headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...requestData, requestId: request.id }),
     });
     try { sessionStorage.removeItem(request.key); } catch {}
@@ -251,13 +197,12 @@ form.addEventListener('submit', async event => {
     updateSubmit();
     feedback(`Atualização ${result.revision} publicada.`);
     location.hash = 'atualizacoes';
-    await Promise.all([loadReleases(), loadVersions()]);
+    await loadReleases();
   } catch (error) {
-    if (error.status === 409) await loadVersions();
     if (!goToLogin(error)) draftError(error.message);
   } finally {
     state.busy = false;
-    version.disabled = version.options.length < 2;
+    version.disabled = false;
     apkUrl.readOnly = false;
     submit.textContent = 'Publicar';
     updateSubmit();
@@ -276,11 +221,12 @@ async function start() {
   try {
     const session = await api('/api/admin/session');
     state.authorized = true;
+    updateSubmit();
     $('#session').textContent = session.email;
     $('#session').className = 'badge good';
     $('#signout').disabled = false;
     route();
-    await Promise.all([loadReleases(), loadVersions()]);
+    await loadReleases();
   } catch (error) {
     if (!goToLogin(error)) feedback(error.message, true);
   }

@@ -1,4 +1,4 @@
-import { assert, apkUrl, digest, enc, int, releaseFields, verifyPublishedApk } from "./policy.mjs";
+import { HttpError, string, assert, apkUrl, digest, enc, int, releaseFields, verifyPublishedApk } from "./policy.mjs";
 import { apkSource } from "./apk-source.mjs";
 
 export const directBuildRef = (version, sha256) => `urn:fcc:build:${version}:${sha256}`;
@@ -92,6 +92,49 @@ async function directBuild(db, raw, expectedSigner, origin) {
 export async function previewDirectApk(db, raw, expectedSigner, origin) {
   const { row, url } = await directBuild(db, raw, expectedSigner, origin);
   return { ...buildInfo(row), host: new URL(url).hostname };
+}
+
+export async function publishManualApk(db, raw, actor, expectedSigner, origin, fetcher) {
+  const url = apkSource(raw.url, origin);
+  const version = int(raw.versionCode, 1);
+  const name = string(raw.versionName, 1, 50);
+  const data = releaseFields({ ...raw, minVersion: 1, maxVersion: Math.max(1, version - 1) });
+  const key = "manual:" + officialSigner(expectedSigner) + ":" +
+    await publicationKey({ ...data, version, name, url }, actor, raw.requestId);
+  const previous = await existingPublication(db, key);
+  if (previous) return { revision: previous.revision };
+
+  let size = 0, sha256;
+  const header = [];
+  try {
+    const response = await fetcher(url, { redirect: "error", signal: AbortSignal.timeout(90000) });
+    assert(response.status === 200 && response.body, 400, "O link não retornou o APK.");
+    const hash = new crypto.DigestStream("SHA-256");
+    const writer = hash.getWriter();
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      assert(size <= 250_000_000, 400, "O APK excede 250 MB.");
+      if (header.length < 4) {
+        header.push(...chunk.subarray(0, 4 - header.length));
+        assert(header.length < 4 || header.join() === "80,75,3,4", 400, "O link não aponta diretamente para um APK.");
+      }
+      await writer.write(chunk);
+    }
+    await writer.close();
+    const bytes = await hash.digest;
+    assert(size > 4, 400, "Arquivo vazio ou incompleto.");
+    sha256 = Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(502, "Não foi possível baixar o APK. Confira o link direto, sem login ou redirecionamento.");
+  }
+  const insert = db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,apk_version,apk_name,apk_url,apk_sha256,apk_size)
+    VALUES (?,'apk','notice',?,?,1,?,?,?,?,?,?) ON CONFLICT(publish_key) DO NOTHING RETURNING revision`)
+    .bind(key, data.title, data.notes, data.maxVersion, version, name, url, sha256, size);
+  const [result] = await db.batch([insert, audit(db, "publish", key, actor)]);
+  const release = result.results[0] ?? await existingPublication(db, key);
+  assert(release, 503, "Não foi possível confirmar a publicação.");
+  return { revision: release.revision };
 }
 
 export async function publishDirectApk(db, raw, actor, expectedSigner, origin) {
@@ -207,7 +250,7 @@ export async function retract(db, revision, actor, bucket) {
     assert(row, 404, "Atualização não encontrada.");
   }
   const row = await db.prepare(`SELECT r.apk_version,r.apk_sha256 FROM releases r
-    JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url
+    JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url AND r.publish_key NOT GLOB 'manual:*'
     WHERE r.revision=? AND r.kind='apk'`)
     .bind(revision).first();
   if (row && bucket?.delete) await bucket.delete(apkObjectKey({ version_code: row.apk_version, sha256: row.apk_sha256 }));
@@ -233,10 +276,13 @@ export async function publicUpdate(db, version, expectedSigner, origin, protocol
     ? await db.prepare(`SELECT r.*, CASE WHEN b.url<>r.apk_url THEN r.apk_url END AS direct_url
       FROM releases r JOIN built_apks b ON b.version_code=r.apk_version
         AND b.sha256=r.apk_sha256 AND b.size=r.apk_size AND b.version_name=r.apk_name
-      WHERE r.kind='apk' AND r.removed_at IS NULL AND ? BETWEEN r.min_version AND r.max_version
+      WHERE r.publish_key NOT GLOB 'manual:*' AND r.kind='apk' AND r.removed_at IS NULL AND ? BETWEEN r.min_version AND r.max_version
         AND r.apk_version > ? AND b.signer_sha256=? AND (b.url=r.apk_url OR (? >= 4 AND b.url=('urn:fcc:build:' || b.version_code || ':' || b.sha256)))
-      ORDER BY r.apk_version DESC,r.revision DESC LIMIT 1`)
-      .bind(version, version, expectedSigner, protocol).first()
+      UNION ALL
+      SELECT r.*, r.apk_url AS direct_url FROM releases r
+      WHERE r.kind='apk' AND r.removed_at IS NULL AND r.publish_key GLOB ? AND ? >= 4 AND r.apk_version > ?
+      ORDER BY apk_version DESC,revision DESC LIMIT 1`)
+      .bind(version, version, expectedSigner, protocol, `manual:${expectedSigner}:*`, protocol, version).first()
     : null;
   const timestamp = Math.floor(Date.now() / 1000);
   return {
@@ -267,7 +313,7 @@ export async function publicUpdate(db, version, expectedSigner, origin, protocol
 
 export async function readPublishedApk(db, bucket, version, sha) {
   const row = await db.prepare(`SELECT r.apk_version,r.apk_sha256,r.apk_size FROM releases r
-    JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url
+    JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url AND r.publish_key NOT GLOB 'manual:*'
     WHERE r.kind='apk' AND r.removed_at IS NULL AND r.apk_version=? AND r.apk_sha256=?`)
     .bind(version, sha).first();
   assert(row, 404, "APK não encontrado.");
