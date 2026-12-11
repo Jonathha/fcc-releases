@@ -38,22 +38,4 @@ export async function api(path, options = {}) {
   return body;
 }
 
-export function verifiedDownload(raw) {
-  try {
-    const link = new URL(raw);
-    if (link.protocol !== 'https:' || link.hostname !== 'github.com' || link.username
-      || link.password || link.port || link.search || link.hash) return null;
-    const paths = link.pathname.split('/');
-    if (paths.length !== 7 || paths[1].toLowerCase() !== 'jonathha'
-      || paths[2] !== 'fcc-releases'
-      || paths[3] !== 'releases' || paths[4] !== 'download' || !/^[\w.-]+$/.test(paths[5])
-      || !/^[\w.-]+\.apk$/i.test(paths[6])) return null;
-    return link.href;
-  } catch {
-    return null;
-  }
-}
-
-export function updateBadge(update) {
-  return update.kind === 'apk' ? 'APK' : update.mode === 'silent' ? 'Em segundo plano' : 'Com aviso';
-}
+export const updateBadge = () => 'APK';

@@ -127,20 +127,6 @@ input[type=checkbox],input[type=radio]{accent-color:var(--primary);width:1.08rem
 .choice strong,.choice small{display:block}
 .choice small{margin-top:.12rem;font-size:.87rem;font-weight:450}
 .form-actions{display:flex;justify-content:flex-end;align-items:center;gap:.55rem;flex-wrap:wrap}
-.file-list{max-height:min(58dvh,550px);overflow:auto;min-width:0;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px}
-.file-list:empty{display:none}
-.file-list>.empty{padding:1rem}
-.file-row{display:flex;align-items:center;gap:.65rem;padding:.47rem .7rem;min-height:44px;border-bottom:1px solid var(--line);color:var(--muted)}
-.file-row:last-child{border-bottom:0}
-.file-row.selectable{color:var(--ink);cursor:pointer}
-.file-row.selectable:hover{background:#f4f9f7}
-.file-row .file-path{flex:1;min-width:0;font-size:.85rem;overflow-wrap:anywhere}
-.file-row .badge{font-size:.74rem;flex:none}
-.file-row .meta-pair{display:flex;flex-wrap:wrap;gap:.2rem;justify-content:flex-end}
-.config-list{display:grid;gap:.7rem}
-.config-list>div{display:grid;grid-template-columns:minmax(8rem,.45fr) minmax(0,1fr);gap:.5rem;padding:.5rem 0;border-top:1px solid var(--line)}
-.config-list dt{font-weight:660}
-.config-list dd{overflow-wrap:anywhere;color:var(--muted)}
 .card>.button,.card>.quiet-link{width:max-content}
 dialog{width:min(32rem,calc(100% - 1.5rem));max-height:calc(100dvh - 1.5rem);overflow:auto;border:1px solid var(--line);padding:0;border-radius:var(--radius);color:var(--text);background:var(--paper);box-shadow:0 16px 60px #122f3530}
 dialog::backdrop{background:#1b383a80}
@@ -173,8 +159,6 @@ dialog::backdrop{background:#1b383a80}
  .metric{padding:.7rem .55rem}
  .metrics{gap:.4rem}
  .metric span{font-size:.81rem}
- .config-list>div{grid-template-columns:minmax(0,1fr);gap:.15rem}
- .file-row{align-items:flex-start}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
 
@@ -263,15 +247,11 @@ dialog::backdrop{background:#1b383a80}
 .metric strong{font-size:clamp(1.45rem,3vw,2rem)}
 .card,.metric,.history-row{box-shadow:0 2px 10px #122f3507}
 .button,.side-nav a,.segmented button{transition:background-color .16s,border-color .16s,color .16s,box-shadow .16s}
-@media(hover:hover){.primary:hover{box-shadow:0 3px 10px #165d5924}.file-row.selectable:hover{background:#eef5f1}}
+@media(hover:hover){.primary:hover{box-shadow:0 3px 10px #165d5924}}
 .button:active{box-shadow:none}
 .form-actions{padding-top:.3rem}
 .more-button{justify-self:start;margin-top:.35rem}
 .catalog-history>.more-button{margin-top:1rem}
-#repo-list{scrollbar-width:thin;scrollbar-color:#a9c3bd transparent}
-#repo-list[aria-busy=true]{min-height:5rem}
-#repo-list>.repo-hint{background:var(--tint);border-bottom:1px solid var(--line);color:var(--primary-strong);font-size:.9rem;overflow-wrap:anywhere}
-.file-row .meta-pair{min-width:0;max-width:45%}
 .update-row{gap:1rem}
 .row-notes summary{min-height:36px;display:list-item}
 .dialog-content{gap:1rem}
@@ -313,8 +293,6 @@ dialog[open]{animation:dialog-in .17s ease-out}
   .item-actions{width:100%}
   .item-actions>.button{width:100%}
   .more-button{width:100%!important}
-  .file-row{gap:.45rem;padding:.6rem}
-  .file-row .meta-pair{max-width:42%}
   .login-main{padding-top:1.5rem}
   .catalog .bar-content{gap:.45rem}
   .catalog .brand{font-size:1rem;gap:.4rem}
@@ -323,56 +301,4 @@ dialog[open]{animation:dialog-in .17s ease-out}
 }
 @media(prefers-reduced-motion:reduce){dialog[open]{animation:none}}
 
-.github-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.55rem}
-.github-actions form{margin:0}
-.github-actions [hidden],#github-install[hidden]{display:none!important}
-@media(max-width:540px){.github-actions>*{flex:1 1 100%}.github-actions form>.button{width:100%}}
-
-/* File browser: keep the selection distinct from search results. */
-.repo-toolbar{display:grid;gap:.7rem;min-width:0}
-.repo-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.65rem}
-.repo-filters select{font-size:.9rem;min-height:44px}
-#repo-result-count:empty{display:none}
-.browser-file{align-items:center;min-height:60px;gap:.8rem}
-.browser-file.picked{background:var(--tint);box-shadow:inset 3px 0 var(--primary)}
-.browser-file input{margin:0;flex:none}
-.file-label{display:grid;gap:.12rem;min-width:0;flex:1}
-.file-name{color:var(--ink);font-size:.91rem;overflow-wrap:anywhere;line-height:1.35}
-.file-directory{font-size:.76rem;color:var(--muted);overflow-wrap:anywhere;font-weight:450;line-height:1.35}
-.repo-selection{border-top:1px solid var(--line);padding-top:1rem;display:grid;gap:.75rem;min-width:0}
-.repo-selection .primary{justify-self:end}
 .picked-list{display:grid;gap:.35rem;min-width:0;white-space:normal}
-#selected-files{max-height:15rem;overflow-y:auto;overscroll-behavior:contain;padding-right:.2rem}
-.picked-file{display:flex;gap:.65rem;align-items:center;justify-content:space-between;padding:.5rem .2rem;border-bottom:1px solid var(--line);min-width:0}
-.picked-info{display:grid;gap:.2rem;min-width:0;flex:1}
-.picked-info code{white-space:normal;overflow-wrap:anywhere}
-.picked-info .muted{font-size:.78rem}
-.picked-file .button{font-size:.8rem;flex:none;padding:.4rem .65rem}
-.selection-warning{color:var(--alert);background:var(--alert-bg);padding:.55rem .7rem;border-radius:8px}
-#selection-lock{background:var(--tint);padding:.55rem .7rem;border-radius:8px}
-@media(max-width:540px){.repo-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.repo-filters label:last-child{grid-column:1/-1}.browser-file{gap:.55rem;align-items:center}.browser-file .meta-pair{max-width:30%}.repo-selection .primary{width:100%;justify-self:stretch}.repo-selection .section-heading.compact{flex-direction:row;align-items:center}.file-directory{font-size:.72rem}}
-
-/* Settings: connection status, actions and account access. */
-#configuracao{max-width:820px}
-#configuracao>.card{gap:1.15rem}
-#configuracao .section-heading.compact{flex-direction:row;align-items:flex-start;flex-wrap:wrap;gap:.65rem}
-#configuracao .section-heading.compact>div{flex:1 1 12rem;min-width:0}
-#configuracao #github-status{padding:.8rem .9rem;background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
-#configuracao .github-actions{gap:.65rem}
-#configuracao .github-actions>.button,#configuracao .github-actions form>.button{min-height:44px}
-#configuracao .config-list{gap:0}
-#configuracao .config-list>div{padding:.85rem 0;gap:.35rem 1rem}
-#configuracao .config-list>div:last-child{padding-bottom:0}
-#configuracao>.card:last-child{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.45rem 1.25rem}
-#configuracao>.card:last-child>h2,#configuracao>.card:last-child>p{grid-column:1}
-#configuracao #signout{grid-column:2;grid-row:1/span 2;justify-self:end}
-@media(max-width:540px){
-  #configuracao>.card{gap:.9rem}
-  #configuracao .config-list>div{gap:.2rem;padding:.7rem 0}
-  #configuracao>.card:last-child{grid-template-columns:minmax(0,1fr);gap:.65rem}
-  #configuracao #signout{grid-column:1;grid-row:auto;justify-self:stretch;width:100%;margin-top:.2rem}
-}
-@media(prefers-reduced-motion:no-preference){
-  #configuracao:not([hidden])>.card{animation:settings-enter .18s ease-out both}
-  @keyframes settings-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-}

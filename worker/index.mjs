@@ -1,8 +1,7 @@
 import {admin} from "./auth.mjs";
-import {connectedGitHubEnv,finishGitHubConnect,githubConnectionStatus,startGitHubConnect,verifyGitHubConnect} from "./github-connect.mjs";
 import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
-import {HttpError,apkInput,assert,base64url,boundedBody,contentInput,enc,getSnapshot,queryInt,repository,sameOrigin,verifyPublishedApk,verifySecret} from "./policy.mjs";
-import {adminList,existingPublication,publicationKey,publicList,publicUpdate,publishApk,publishContent,readFile,retract,saveBuiltApk} from "./store.mjs";
+import {HttpError,apkInput,assert,base64url,boundedBody,enc,queryInt,sameOrigin,verifyPublishedApk,verifySecret} from "./policy.mjs";
+import {adminList,previewApk,publicList,publicUpdate,publishApk,readPublishedApk,retract,saveBuiltApk} from "./store.mjs";
 
 const RESPONSE_HEADERS={
   "X-Content-Type-Options":"nosniff",
@@ -76,37 +75,25 @@ export function makeHandler(fetcher=fetch) {
           if(localAuth)return json({ok:true,redirect:"/admin/login/"},200,{"Set-Cookie":await logout(req,env)});
           return json({ok:true,redirect:"/cdn-cgi/access/logout"});
         }
-        if(p==="/api/admin/github"){
-          if(m==="GET")return json(await githubConnectionStatus(env));
-          throw method();
-        }
-        if(p==="/api/admin/github/start" || p==="/api/admin/github/finish" || p==="/api/admin/github/verify"){
+        if(p==="/api/admin/apk/preview"){
           if(m!=="POST")throw method();
           sameOrigin(req);
-          if(p.endsWith("/start"))return json(await startGitHubConnect(env,email,u.origin));
-          if(p.endsWith("/finish"))return json(await finishGitHubConnect(env,email,await boundedBody(req,1024),fetcher));
-          return json(await verifyGitHubConnect(env,fetcher));
+          const body=await boundedBody(req,2_000);
+          return json(await previewApk(env.DB,body?.url,env.APK_CERT_SHA256,fetcher));
         }
-        if(p==="/api/admin/repository"){if(m!=="GET")throw method();return json(await repository(await connectedGitHubEnv(env),u.searchParams,fetcher));}
         if(p==="/api/admin/releases"){
-          if(m==="GET")return json(await adminList(env.DB,cursor(u.searchParams,"before"),cursor(u.searchParams,"buildBefore")));
+          if(m==="GET")return json(await adminList(env.DB,cursor(u.searchParams,"before")));
           if(m!=="POST")throw method();
           sameOrigin(req);
           const body=await boundedBody(req);
-          if(body?.kind==="apk")return json(await publishApk(env.DB,body,email,env.APK_CERT_SHA256,fetcher),201);
-          assert(body?.kind==="content" || body?.kind===undefined,400,"Tipo de atualização inválido.");
-          const dto=contentInput(body);
-          const key=await publicationKey({...dto,kind:"content"},email,body.requestId);
-          const previous=await existingPublication(env.DB,key);
-          if(previous)return json({revision:previous.revision},201);
-          const snapshot=await getSnapshot(await connectedGitHubEnv(env),dto.commit,fetcher,dto.paths);
-          return json(await publishContent(env.DB,dto,snapshot,email,key),201);
+          assert(body?.kind==="apk",400,"O painel aceita somente atualizações por APK.");
+          return json(await publishApk(env.DB,body,email,env.APK_CERT_SHA256,env.APK_STORE,fetcher),201);
         }
         const deleteMatch=/^\/api\/admin\/releases\/([0-9]+)$/.exec(p);
         if(deleteMatch){
           if(m!=="DELETE")throw method();
           sameOrigin(req);
-          return json(await retract(env.DB,queryInt(deleteMatch[1],1),email));
+          return json(await retract(env.DB,queryInt(deleteMatch[1],1),email,env.APK_STORE));
         }
         if(p.startsWith("/api/")||p==="/api/admin")throw missing();
       }
@@ -121,11 +108,11 @@ export function makeHandler(fetcher=fetch) {
       if(p==="/api/v1/update"){
         if(m!=="GET")throw method();
         const version=queryInt(u.searchParams.get("versionCode"),1);
+        const protocol=queryInt(u.searchParams.get("protocol")??"1",1);
+        assert(protocol<=3,400,"Protocolo de atualização não suportado.");
         const clientRevision=queryInt(u.searchParams.get("revision")??"0",0);
-        const protocol=u.searchParams.get("protocol")??"1";
-        assert(protocol==="1"||protocol==="2",400,"Protocolo de atualização não suportado.");
         await enforcePublicLimit(req,env);
-        return json(await sign(await publicUpdate(env.DB,version,clientRevision,env.APK_CERT_SHA256,Number(protocol)),env));
+        return json(await sign(await publicUpdate(env.DB,version,env.APK_CERT_SHA256,u.origin,protocol,clientRevision),env));
       }
       if(p==="/api/v1/releases"){
         if(m!=="GET")throw method();
@@ -133,15 +120,16 @@ export function makeHandler(fetcher=fetch) {
         await enforcePublicLimit(req,env);
         return json(await publicList(env.DB,before));
       }
-      const f=/^\/api\/v1\/files\/([0-9]+)\/([a-z0-9-]+\.json)$/.exec(p);
-      if(f){
+      const apk=/^\/api\/v1\/apk\/([0-9]+)\/([0-9a-f]{64})$/.exec(p);
+      if(apk){
         if(m!=="GET")throw method();
-        const revision=queryInt(f[1],1);
+        const version=queryInt(apk[1],1);
         await enforcePublicLimit(req,env);
-        const file=await readFile(env.DB,revision,f[2]);
-        assert(file,404,"Arquivo não encontrado.");
-        return new Response(enc.encode(file.contents),{headers:{...RESPONSE_HEADERS,
-          "Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","ETag":'"'+file.sha256+'"'}});
+        const file=await readPublishedApk(env.DB,env.APK_STORE,version,apk[2]);
+        return new Response(file.body,{headers:{...RESPONSE_HEADERS,
+          "Content-Type":"application/vnd.android.package-archive","Content-Length":String(file.size),
+          "Content-Disposition":file.httpMetadata?.contentDisposition??`attachment; filename="free-claude-code-${version}.apk"`,
+          "Cache-Control":"private, no-store","ETag":'"'+apk[2]+'"'}});
       }
       if(p==="/api"||p.startsWith("/api/"))throw missing();
       if(m!=="GET"&&m!=="HEAD")throw method();
@@ -152,8 +140,7 @@ export function makeHandler(fetcher=fetch) {
       const headers=new Headers(result.headers);
       for(const [k,v] of Object.entries(RESPONSE_HEADERS))headers.set(k,v);
       // Never store a protected admin response in browser/CDN history caches.
-      if(adminPath(p)||p==="/github-return/")headers.set("Cache-Control","no-store");
-      if(p==="/admin/"||p==="/admin/index.html")headers.set("Content-Security-Policy",RESPONSE_HEADERS["Content-Security-Policy"].replace("form-action 'self'","form-action 'self' https://github.com"));
+      if(adminPath(p))headers.set("Cache-Control","no-store");
       return new Response(result.body,{status:result.status,statusText:result.statusText,headers});
     }catch(e){
       if(e instanceof HttpError)return json({error:e.message},e.status,e.status===429?{"Retry-After":String(e.retryAfter??60)}:{});

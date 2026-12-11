@@ -16,114 +16,45 @@
    <a class="brand" href="/admin/" aria-label="Painel FCC Releases"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m6 7 5 5-5 5m8 0h4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>FCC <b>Releases</b></span></a>
    <span class="side-label">Administração</span>
    <nav id="nav" class="side-nav" aria-label="Seções do painel">
-     <a href="#visao-geral" data-page="visao-geral" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg>Visão geral</a>
-     <a href="#atualizacoes" data-page="atualizacoes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 9h8m-8 4h8m-8 4h5"/></svg>Atualizações</a>
-     <a href="#arquivos" data-page="arquivos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>Arquivos</a>
-     <a href="#configuracao" data-page="configuracao"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M8 4h8l1 4 3 2v4l-3 2-1 4H8l-1-4-3-2v-4l3-2z"/></svg>Configuração</a>
+     <a href="#visao-geral" data-page="visao-geral" aria-current="page">Visão geral</a>
+     <a href="#atualizacoes" data-page="atualizacoes">Atualizações</a>
    </nav>
-   <a class="site-link" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3-5 9-5 9 5 9 5-3 5-9 5-9-5-9-5Z"/><circle cx="12" cy="12" r="2"/></svg>Ver site público</a>
+   <a class="site-link" href="/">Ver site público</a>
  </aside>
  <main class="work" id="conteudo" tabindex="-1">
    <header class="work-bar"><span>Free Claude Code <span aria-hidden="true">/</span> <strong>Painel</strong></span><a href="/" class="quiet-link mobile-public">Site público</a><span id="session" class="badge neutral">Acesso restrito</span></header>
    <div id="dashboard-notice" class="feedback" role="status" hidden></div>
    <section id="visao-geral" class="panel">
-     <div class="section-heading"><div><p class="eyebrow">Painel de distribuição</p><h1 tabindex="-1">Visão geral</h1><p class="lede">Publique uma revisão ou distribua um novo APK.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
+     <div class="section-heading"><div><p class="eyebrow">Painel de distribuição</p><h1 tabindex="-1">Visão geral</h1><p class="lede">Publique e distribua APKs assinados do aplicativo.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
      <div class="metrics" id="metrics" aria-label="Contagem de atualizações" aria-busy="true"></div>
-     <section class="card stack" aria-labelledby="recent-title"><div class="section-heading compact"><div><h2 id="recent-title">Atividade recente</h2><p class="muted">Publicações e retiradas neste painel.</p></div><a class="quiet-link" href="#atualizacoes">Ver tudo</a></div><div id="recent-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div></section>
-     <section class="card stack overview-repo" aria-labelledby="overview-repo-title"><div class="section-heading compact"><div><h2 id="overview-repo-title">Estado do repositório</h2><p id="overview-repo" class="muted" aria-live="polite">Abra a aba Arquivos para conferir a revisão mais recente.</p></div><a href="#arquivos" class="quiet-link">Ver arquivos</a></div></section>
+     <section class="card stack" aria-labelledby="recent-title"><div class="section-heading compact"><div><h2 id="recent-title">Atividade recente</h2><p class="muted">Publicações e retiradas neste painel.</p></div><a class="quiet-link" href="#atualizacoes">Ver histórico</a></div><div id="recent-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div></section>
+     <section class="card stack"><h2>Acesso</h2><p class="muted">O painel e as ações de publicação exigem acesso de administrador.</p><button id="signout" class="button secondary" type="button" disabled>Sair do painel</button></section>
    </section>
    <section id="atualizacoes" class="panel" hidden>
-     <div class="section-heading"><div><p class="eyebrow">Publicação</p><h1 tabindex="-1">Atualizações</h1><p class="lede">Revise e controle o que está no ar.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
-     <section class="card stack" aria-label="Histórico de publicação">
-       <div class="segmented" aria-label="Filtrar atualizações" id="filters"><button type="button" aria-pressed="true" data-filter="all">Todas</button><button type="button" data-filter="published" aria-pressed="false">Publicadas</button><button type="button" data-filter="removed" aria-pressed="false">Retiradas</button></div>
-       <div id="all-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div>
-       <button type="button" class="button secondary more-button" id="more-releases" hidden>Carregar atualizações anteriores</button>
-     </section>
-   </section>
-   <section id="arquivos" class="panel" hidden>
-     <div class="section-heading"><div><p class="eyebrow">GitHub</p><h1 tabindex="-1">Arquivos</h1><p class="lede">Selecione arquivos de um commit e confira a lista antes de publicar.</p></div></div>
-     <div class="card stack" id="repo-browser">
-       <div class="section-heading compact"><div><h2>Repositório do app</h2><p class="muted"><code>Jonathha/free-claude-code</code></p></div><button class="button secondary" type="button" id="reload-repo">Atualizar lista</button></div>
-       <div class="form-grid"><label>Commit ou main<input id="repo-head" type="text" value="main" maxlength="40" spellcheck="false"></label><label>Comparar com (opcional)<input id="repo-base" type="text" maxlength="40" spellcheck="false" placeholder="SHA do commit de base"></label></div>
-       <p class="hint muted" id="repo-commit" aria-live="polite">Abra os arquivos da branch ou compare dois commits.</p>
-       <div class="repo-toolbar">
-         <label class="filter-label">Buscar arquivos<input id="repo-search" type="search" placeholder="Nome ou caminho" autocomplete="off"></label>
-         <div class="repo-filters">
-           <label>Período<select id="repo-days"><option value="0">Todo o histórico</option><option value="1">Últimas 24 horas</option><option value="3">Últimos 3 dias</option><option value="7">Últimos 7 dias</option><option value="30">Últimos 30 dias</option></select></label>
-           <label>Mostrar<select id="repo-filter"><option value="all">Todos os arquivos</option><option value="changed">Alterados</option><option value="compatible">Compatíveis com revisão</option><option value="selected">Selecionados</option></select></label>
-           <label>Ordenar<select id="repo-order"><option value="changed">Alterados primeiro</option><option value="name">Caminho A–Z</option><option value="compatible">Compatíveis primeiro</option></select></label>
-         </div>
-         <p class="hint muted">O período compara o commit aberto com o anterior ao início do intervalo.</p>
-       </div>
-       <p id="repo-result-count" class="hint muted" aria-live="polite"></p>
-       <div id="repo-list" class="file-list" aria-busy="false"></div>
-       <button id="repo-more" type="button" class="button secondary more-button" hidden>Mostrar mais arquivos</button>
-       <div class="repo-selection">
-         <div class="section-heading compact"><div><h3>Arquivos selecionados</h3><p id="selection-count" class="muted" aria-live="polite">Nenhum arquivo selecionado</p></div><button id="clear-selection" type="button" class="button secondary" hidden>Limpar</button></div>
-         <p id="selection-lock" class="hint" hidden>A seleção pertence a outro commit. Remova os itens ou limpe a seleção antes de selecionar deste commit.</p>
-         <div id="selected-files" class="picked-list" hidden></div>
-         <p id="selection-warning" class="hint selection-warning" hidden></p>
-         <a id="review-selection" href="#nova" class="button primary" aria-disabled="true">Usar na atualização</a>
-       </div>
-       <a class="quiet-link" href="#configuracao">Configurar conexão com o GitHub</a>
-     </div>
-   </section>
-   <section id="configuracao" class="panel" hidden>
-     <div class="section-heading"><div><p class="eyebrow">Integração</p><h1 tabindex="-1">Configuração</h1><p class="lede">Confira a origem dos arquivos e o acesso ao painel.</p></div></div>
-     <section class="card stack" aria-labelledby="github-title">
-        <div class="section-heading compact">
-          <div><h2 id="github-title">GitHub</h2><p class="muted">Leitura de arquivos e commits do repositório do app.</p></div>
-          <span id="github-badge" class="badge neutral">Não verificado</span>
-        </div>
-        <p id="github-status" class="hint" role="status">A conexão é configurada pelo painel.</p>
-        <div class="github-actions">
-          <form id="github-connect" method="post" action="https://github.com/settings/apps/new" hidden>
-            <input type="hidden" name="manifest">
-            <button class="button primary" type="button" id="github-start">Conectar GitHub</button>
-          </form>
-          <a class="button primary" id="github-install" href="#" rel="noreferrer" hidden>Instalar no GitHub</a>
-          <button class="button secondary" type="button" id="github-verify" hidden>Verificar conexão</button>
-          <a class="button secondary" href="#arquivos">Conferir arquivos</a>
-        </div>
-        <dl class="config-list">
-          <div><dt>Repositório do app</dt><dd><a href="https://github.com/Jonathha/free-claude-code" rel="noopener noreferrer">Jonathha/free-claude-code</a></dd></div>
-          <div><dt>Permissão</dt><dd>Somente leitura. O painel não altera código no GitHub.</dd></div>
-          <div><dt>Arquivo publicado</dt><dd>Um commit fixo e somente arquivos compatíveis.</dd></div>
-        </dl>
-      </section>
-     <div class="card stack"><h2>Acesso</h2><p class="muted">O painel e as ações de publicação exigem acesso de administrador. A página de notas e histórico é pública.</p><button id="signout" class="button secondary" type="button" disabled>Sair do painel</button></div>
+     <div class="section-heading"><div><p class="eyebrow">Publicação</p><h1 tabindex="-1">Atualizações</h1><p class="lede">Consulte APKs publicados e retirados.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
+     <section class="card stack" aria-label="Histórico de publicação"><div class="segmented" aria-label="Filtrar atualizações" id="filters"><button type="button" aria-pressed="true" data-filter="all">Todas</button><button type="button" data-filter="published" aria-pressed="false">Publicadas</button><button type="button" data-filter="removed" aria-pressed="false">Retiradas</button></div><div id="all-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div><button type="button" class="button secondary more-button" id="more-releases" hidden>Carregar atualizações anteriores</button></section>
    </section>
    <section id="nova" class="panel" hidden>
-     <div class="section-heading"><div><a href="#atualizacoes" class="quiet-link">Voltar para atualizações</a><h1 tabindex="-1">Nova atualização</h1><p class="lede">Confira a versão, o conteúdo e quem recebe antes de colocar no ar.</p></div></div>
+     <div class="section-heading"><div><a href="#visao-geral" class="quiet-link">Voltar para o painel</a><h1 tabindex="-1">Nova atualização por APK</h1><p class="lede">Informe o link do APK assinado publicado no GitHub.</p></div></div>
      <form class="stack" id="draft-form">
-       <section class="card stack" aria-labelledby="details-title"><h2 id="details-title">Detalhes</h2>
-         <label>Título<input name="title" required maxlength="100" placeholder="Ex.: Nova tela de boas-vindas"></label>
+       <section class="card stack" aria-labelledby="apk-title"><h2 id="apk-title">APK publicado</h2>
+         <label>Link do asset APK no GitHub<input name="url" id="apk-url" type="url" required maxlength="500" autocomplete="url" placeholder="https://github.com/Jonathha/fcc-releases/releases/download/..."></label>
+         <button type="button" class="button secondary" id="verify-apk">Validar link</button>
+         <p id="apk-status" class="hint" aria-live="polite">O painel valida o arquivo e baixa o APK para distribuí-lo pelo site.</p>
+         <div id="apk-summary" class="picked-list" hidden></div>
+       </section>
+       <section class="card stack" aria-labelledby="details-title"><h2 id="details-title">Detalhes da oferta</h2>
+         <label>Título<input name="title" required maxlength="100" placeholder="Ex.: Melhorias e correções"></label>
          <label>Melhorias<textarea name="notes" maxlength="2000" rows="4" placeholder="Descreva o que mudou"></textarea></label>
-         <fieldset><legend>Tipo de atualização</legend><div class="choices"><label class="choice"><input type="radio" name="kind" value="content" checked><span><strong>Revisão remota</strong><small>Atualiza conteúdo sem instalar outro APK.</small></span></label><label class="choice"><input type="radio" name="kind" value="apk"><span><strong>APK</strong><small>Distribui uma nova compilação assinada.</small></span></label></div></fieldset>
+         <p class="muted">A versão final inclui automaticamente os códigos anteriores ao APK novo.</p>
+         <label>Versão inicial compatível<input name="minVersion" type="number" min="1" max="2147483647" value="1" step="1" required inputmode="numeric"></label>
        </section>
-       <section class="card stack" aria-labelledby="target-title"><h2 id="target-title">Versões compatíveis</h2><p class="muted">Use os números internos das versões do Android. Para APK, a versão final em branco vai até o código anterior à compilação nova.</p>
-         <div class="form-grid"><label>Versão inicial<input name="minVersion" type="number" min="1" max="2147483647" value="1" step="1" required inputmode="numeric"></label><label>Versão final (opcional)<input name="maxVersion" type="number" min="1" max="2147483647" step="1" inputmode="numeric" placeholder="Automática se deixar vazio"></label></div>
-         <fieldset id="remote-mode"><legend>Como o app entrega a revisão</legend><div class="choices"><label class="choice"><input type="radio" name="mode" value="silent" checked><span><strong>Silenciosa</strong><small>Baixa em segundo plano e aplica na próxima abertura.</small></span></label><label class="choice"><input type="radio" name="mode" value="notice"><span><strong>Com aviso</strong><small>Mostra título e melhorias no app.</small></span></label></div></fieldset>
-       </section>
-       <section id="remote-section" class="card stack" aria-labelledby="remote-title">
-         <div class="section-heading compact"><div><h2 id="remote-title">Arquivos da revisão</h2><p class="muted">Só arquivos compatíveis da mesma revisão podem ser publicados juntos.</p></div><a href="#arquivos" class="button secondary">Escolher arquivos</a></div>
-         <div id="draft-files" class="picked-list hint"><p>Nenhum arquivo selecionado.</p></div>
-       </section>
-       <section id="apk-section" class="card stack" aria-labelledby="apk-title" hidden>
-         <h2 id="apk-title">Compilação assinada</h2>
-         <p class="muted">Selecione uma compilação assinada. Quando a revisão inclui código, a compilação deve corresponder ao commit selecionado. O Android instalará o APK completo.</p><a href="https://github.com/Jonathha/free-claude-code/actions/workflows/git-runtime.yml" target="_blank" rel="noopener noreferrer" class="button secondary">Abrir compilação no GitHub</a>
-         <label>Manifesto da compilação<select name="build" id="apk-build"><option value="">Escolha uma compilação</option></select></label>
-         <p id="build-status" class="hint" aria-live="polite"></p>
-         <button type="button" class="button secondary more-button" id="more-builds" hidden>Carregar compilações anteriores</button>
-       </section>
-       <div class="form-actions"><a href="#atualizacoes" class="button secondary">Cancelar</a><button type="submit" class="button primary" id="save-draft">Revisar publicação</button></div>
+       <div class="form-actions"><a href="#visao-geral" class="button secondary">Cancelar</a><button type="submit" class="button primary" id="save-draft" disabled>Revisar publicação</button></div>
        <p id="draft-error" class="feedback error" role="alert" hidden></p>
      </form>
    </section>
  </main>
 </div>
-<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
-  <form method="dialog" class="dialog-content"><h2 id="confirm-title"></h2><p id="confirm-text" class="muted"></p><div id="confirm-preview"></div><div class="form-actions"><button type="submit" value="cancel" class="button secondary" autofocus>Cancelar</button><button type="submit" value="accept" class="button primary" id="confirm-yes">Confirmar</button></div></form>
-</dialog>
+<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog" class="dialog-content"><h2 id="confirm-title"></h2><p id="confirm-text" class="muted"></p><div id="confirm-preview"></div><div class="form-actions"><button type="submit" value="cancel" class="button secondary" autofocus>Cancelar</button><button type="submit" value="accept" class="button primary" id="confirm-yes">Confirmar</button></div></form></dialog>
 </body>
 </html>

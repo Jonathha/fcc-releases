@@ -5,7 +5,6 @@ compatibility_flags = ["fetch_redirect_error"]
 keep_vars = true
 
 [vars]
-GITHUB_CONNECT_ORIGIN = "https://fcc-releases.jogonesteterp.workers.dev"
 
 [assets]
 directory = "./public"
@@ -17,6 +16,10 @@ binding = "DB"
 database_name = "fcc-releases"
 database_id = "8f557322-8b94-4f46-a70e-0f1a3fb51909"
 migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "APK_STORE"
+bucket_name = "fcc-release-apks"
 
 [[ratelimits]]
 name = "LOGIN_RATE_LIMIT"
