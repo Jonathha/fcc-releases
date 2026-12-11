@@ -228,7 +228,7 @@ export async function getSnapshot(env,commit,fetcher=fetch,paths=[PATH]) {
     try{bytes=from64(obj.content.replace(/\s+/g,""));}catch{throw new HttpError(400,"Arquivo inválido.");}
     assert(bytes.length===obj.size,400,"Tamanho do arquivo divergente.");
     parseData(bytes,path);
-    snapshots.push({path,text:dec.decode(bytes),size:bytes.length,sha256:await digest(bytes)});
+    snapshots.push({path,size:bytes.length,sha256:await digest(bytes)});
   }
   return snapshots;
 }
