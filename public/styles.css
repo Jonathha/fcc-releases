@@ -160,6 +160,7 @@ dialog::backdrop{background:#1b383a80}
  .metrics{gap:.4rem}
  .metric span{font-size:.81rem}
 }
+@media(prefers-reduced-motion:no-preference){html:has(body.catalog){scroll-behavior:smooth}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
 
 #draft-files{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -220,7 +221,8 @@ dialog::backdrop{background:#1b383a80}
 @media(max-width:550px){
   .catalog .site-width{width:calc(100% - 1.5rem)}
   .catalog .public-main{padding-block:1rem 2rem}
-  .catalog-nav a:not(.panel-link){display:none}
+  .catalog .public-bar .bar-content{flex-wrap:wrap;padding-block:.5rem}
+  .catalog-nav{flex:1 1 15rem;justify-content:space-between;column-gap:.8rem}
   .catalog-hero{display:grid;grid-template-columns:minmax(0,1fr);padding:clamp(1rem,4.6vw,1.55rem);gap:.85rem;border-radius:20px}
   .catalog-hero h1{font-size:clamp(2.5rem,10.3vw,3.9rem)}
   .catalog-hero .lede{margin-top:.65rem}
