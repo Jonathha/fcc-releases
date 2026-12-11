@@ -2,7 +2,7 @@
 
 Painel administrativo, catálogo público e API de distribuição de APKs do Free
 Claude Code. O Worker e as páginas vivem neste repositório. Metadados ficam no
-D1. Para novas ofertas, o aplicativo baixa o APK da hospedagem escolhida pelo administrador. O R2 continua apenas para as publicações antigas do site.
+D1. A distribuição aceita tanto APKs do painel quanto links externos. O R2 armazena os APKs gerados pelo painel e as publicações antigas do site.
 
 ## Provisionamento
 
@@ -39,27 +39,47 @@ e `/api/admin/*` com uma aplicação Access. Configure `ACCESS_TEAM_ORIGIN`,
 `ACCESS_AUD` e `ADMIN_EMAIL`. O Worker valida assinatura, emissor, audiência,
 expiração e e-mail do token. Sem configuração, o painel falha fechado.
 
+## Conectar a compilação
+
+Instale um GitHub App apenas em `Jonathha/free-claude-code` com permissão
+de leitura e escrita em Actions. No Worker, configure `GITHUB_APP_ID` e
+`GITHUB_INSTALLATION_ID` e salve o PEM privado do GitHub App como segredo
+`GITHUB_APP_KEY`. Essa chave é exclusiva da integração. As credenciais de
+assinatura do APK permanecem no ambiente release do GitHub.
+
+O painel dispara apenas `git-runtime.yml` na main com a opção de release.
+Mantenha as variáveis e secrets de release do projeto Android, incluindo
+`FCC_UPDATE_BASE_URL` igual a `https://fcc-releases.jogonesteterp.workers.dev`.
+O Worker confere a prova assinada e os hashes das partes antes de liberar
+o APK para download privado. A publicação é uma ação separada.
+As tabelas adicionais são criadas de modo idempotente no D1 pelo Worker.
+
 ## Publicar um APK
 
-1. Compile e assine o APK com o código de versão e certificado oficiais.
-2. A Action assina os metadados da compilação com a keystore do APK e registra a
-   prova em `POST /api/internal/apk/proof`. O Worker verifica a assinatura pela
-   chave pública fixada. O registro não publica nada.
-3. Hospede o APK exato em qualquer serviço que forneça um link HTTPS direto,
-   estável e sem login. O painel não baixa o arquivo para testar o link.
-4. No painel, escolha a versão e cole o link do APK, informe o título
-   e as notas e clique em Publicar. A oferta inclui todas as versões anteriores.
+Em Compilações, informe nome e código da versão e escolha Gerar APK.
+Quando estiver pronto, escolha Distribuir. Para publicar um link externo,
+use Nova atualização e informe a versão, código e URL HTTPS direta. O Worker
+lê o arquivo para calcular SHA-256 e tamanho. O Android verifica o pacote e o
+certificado antes da instalação.
 
-O site entrega um manifesto assinado com a URL e os dados da compilação
-oficial. O app baixa da origem escolhida e exige o mesmo tamanho, SHA-256,
-pacote, versão e certificado antes de abrir o instalador Android. Uma URL
-que devolve outro arquivo não instala. O catálogo público não exibe a
-URL da hospedagem e a retirada interrompe novas ofertas.
+O alcance padrão contempla todas as versões anteriores. As opções restritas
+salvam o hash mais recentemente publicado de cada um dos últimos um ou três
+códigos menores que o destino. Exigem o app com presença verificada.
+A restrição controla as ofertas e o download no R2 do painel. Os links
+externos continuam sujeitos às regras da hospedagem de origem.
+Pausar e excluir interrompem a oferta. Excluir o link preserva o histórico
+de versões, os hashes e os artefatos da Action.
 
-As ofertas diretas exigem protocolo 4 (app 1.2 ou posterior).
-A versão anterior conserva as ofertas, o transporte e a compatibilidade antigos
-(protocolo até 3). O modo direto reaproveita as tabelas existentes do D1;
-não há migração nova nem retirada de ofertas antigas.
+## Atividade
+
+A versão release envia presença a cada minuto em primeiro plano. O Worker
+considera online o dispositivo visto nos últimos 150 segundos. A identidade
+é um hash do ID Android por app e perfil. O painel conta IDs verificados,
+que podem mudar após uma restauração. O D1 guarda a última atividade,
+a versão, o hash do APK e a chave pública. A validação exige atestado de
+hardware confiável, inicialização verificada e certificado do app oficial.
+Versões antigas sem presença e aparelhos sem atestado aceito não entram
+na contagem. O alcance padrão continua disponível para esses aparelhos.
 
 ## Manifesto e integridade
 

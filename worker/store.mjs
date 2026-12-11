@@ -1,3 +1,4 @@
+import { audience } from "./distribution.mjs";
 import { HttpError, string, assert, apkUrl, digest, enc, int, releaseFields, verifyPublishedApk } from "./policy.mjs";
 import { apkSource } from "./apk-source.mjs";
 
@@ -14,6 +15,11 @@ const releaseRow = row => ({
   maxVersion: row.max_version,
   createdAt: row.created_at,
   removedAt: row.removed_at,
+  managed: /^(hosted|manual):/.test(row.publish_key),
+  deleted: row.apk_url === null,
+  hash: row.apk_sha256,
+  scope: row.scope ?? 0,
+  sources: JSON.parse(row.sources ?? "[]"),
   versionCode: row.apk_version,
   versionName: row.apk_name,
 });
@@ -38,7 +44,7 @@ export async function existingPublication(db, key) {
 export async function adminList(db, before = null) {
   assert(db, 503, "Banco ainda não configurado.");
   const [all, totals] = await Promise.all([
-    db.prepare("SELECT * FROM releases WHERE kind='apk' AND (? IS NULL OR revision < ?) ORDER BY revision DESC LIMIT 81")
+    db.prepare("SELECT r.*,a.scope,a.sources FROM releases r LEFT JOIN audiences a ON a.publication=r.publish_key WHERE kind='apk' AND (? IS NULL OR revision < ?) ORDER BY revision DESC LIMIT 81")
       .bind(before, before).all(),
     db.prepare("SELECT count(CASE WHEN removed_at IS NULL THEN 1 END) AS live, count(CASE WHEN removed_at IS NOT NULL THEN 1 END) AS removed FROM releases WHERE kind='apk'").first(),
   ]);
@@ -95,15 +101,33 @@ export async function previewDirectApk(db, raw, expectedSigner, origin) {
 }
 
 export async function publishManualApk(db, raw, actor, expectedSigner, origin, fetcher) {
-  const url = apkSource(raw.url, origin);
+  const hosted = raw.delivery === "hosted";
   const version = int(raw.versionCode, 1);
-  const name = string(raw.versionName, 1, 50);
+  const file = hosted && await db.prepare(`SELECT b.* FROM built_apks b JOIN staged s ON s.code=b.version_code AND s.hash=b.sha256
+    WHERE s.code=? AND b.signer_sha256=?`).bind(version,expectedSigner).first();
+  assert(!hosted || file,404,"A compilação ainda não terminou.");
+  const url = hosted ? origin+"/api/v1/apk/"+version+"/"+file.sha256 : apkSource(raw.url, origin);
+  const name = hosted ? file.version_name : string(raw.versionName, 1, 50);
   const data = releaseFields({ ...raw, minVersion: 1, maxVersion: Math.max(1, version - 1) });
-  const key = "manual:" + officialSigner(expectedSigner) + ":" +
-    await publicationKey({ ...data, version, name, url }, actor, raw.requestId);
+  const scope = raw.scope ?? 0;
+  const key = (hosted ? "hosted:" : "manual:") + officialSigner(expectedSigner) + ":" +
+    await publicationKey({ ...data, version, name, url, scope }, actor, raw.requestId);
   const previous = await existingPublication(db, key);
   if (previous) return { revision: previous.revision };
+  const sources = await audience(db,scope,version);
+  const {size,sha256} = hosted ? file : await inspectLink(fetcher,url);
+  const insert = db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,apk_version,apk_name,apk_url,apk_sha256,apk_size)
+    VALUES (?,'apk','notice',?,?,1,?,?,?,?,?,?) ON CONFLICT(publish_key) DO NOTHING RETURNING revision`)
+    .bind(key, data.title, data.notes, data.maxVersion, version, name, url, sha256, size);
+  const [result] = await db.batch([insert, audit(db, "publish", key, actor),
+    db.prepare("INSERT OR IGNORE INTO audiences(publication,scope,sources) VALUES(?,?,?)")
+      .bind(key,scope,JSON.stringify(sources))]);
+  const release = result.results[0] ?? await existingPublication(db, key);
+  assert(release, 503, "Não foi possível confirmar a publicação.");
+  return { revision: release.revision };
+}
 
+async function inspectLink(fetcher,url) {
   let size = 0, sha256;
   const header = [];
   try {
@@ -128,13 +152,7 @@ export async function publishManualApk(db, raw, actor, expectedSigner, origin, f
     if (error instanceof HttpError) throw error;
     throw new HttpError(502, "Não foi possível baixar o APK. Confira o link direto, sem login ou redirecionamento.");
   }
-  const insert = db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,apk_version,apk_name,apk_url,apk_sha256,apk_size)
-    VALUES (?,'apk','notice',?,?,1,?,?,?,?,?,?) ON CONFLICT(publish_key) DO NOTHING RETURNING revision`)
-    .bind(key, data.title, data.notes, data.maxVersion, version, name, url, sha256, size);
-  const [result] = await db.batch([insert, audit(db, "publish", key, actor)]);
-  const release = result.results[0] ?? await existingPublication(db, key);
-  assert(release, 503, "Não foi possível confirmar a publicação.");
-  return { revision: release.revision };
+  return {size,sha256};
 }
 
 export async function publishDirectApk(db, raw, actor, expectedSigner, origin) {
@@ -250,7 +268,7 @@ export async function retract(db, revision, actor, bucket) {
     assert(row, 404, "Atualização não encontrada.");
   }
   const row = await db.prepare(`SELECT r.apk_version,r.apk_sha256 FROM releases r
-    JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url AND r.publish_key NOT GLOB 'manual:*'
+    JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url AND r.publish_key NOT GLOB 'manual:*' AND r.publish_key NOT GLOB 'hosted:*'
     WHERE r.revision=? AND r.kind='apk'`)
     .bind(revision).first();
   if (row && bucket?.delete) await bucket.delete(apkObjectKey({ version_code: row.apk_version, sha256: row.apk_sha256 }));
@@ -271,18 +289,21 @@ export async function publicList(db, before = null) {
     nextBefore: all.results.length > 50 ? releases.at(-1).revision : null };
 }
 
-export async function publicUpdate(db, version, expectedSigner, origin, protocol = 3, clientRevision = 0) {
+export async function publicUpdate(db, version, expectedSigner, origin, protocol = 3, clientRevision = 0, hash = "") {
   const apk = typeof expectedSigner === "string" && /^[0-9a-f]{64}$/.test(expectedSigner)
     ? await db.prepare(`SELECT r.*, CASE WHEN b.url<>r.apk_url THEN r.apk_url END AS direct_url
       FROM releases r JOIN built_apks b ON b.version_code=r.apk_version
         AND b.sha256=r.apk_sha256 AND b.size=r.apk_size AND b.version_name=r.apk_name
-      WHERE r.publish_key NOT GLOB 'manual:*' AND r.kind='apk' AND r.removed_at IS NULL AND ? BETWEEN r.min_version AND r.max_version
+      WHERE r.publish_key NOT GLOB 'manual:*' AND r.publish_key NOT GLOB 'hosted:*' AND r.kind='apk' AND r.removed_at IS NULL AND ? BETWEEN r.min_version AND r.max_version
         AND r.apk_version > ? AND b.signer_sha256=? AND (b.url=r.apk_url OR (? >= 4 AND b.url=('urn:fcc:build:' || b.version_code || ':' || b.sha256)))
       UNION ALL
       SELECT r.*, r.apk_url AS direct_url FROM releases r
-      WHERE r.kind='apk' AND r.removed_at IS NULL AND r.publish_key GLOB ? AND ? >= 4 AND r.apk_version > ?
+      LEFT JOIN audiences a ON a.publication=r.publish_key
+      WHERE r.kind='apk' AND r.removed_at IS NULL AND (r.publish_key GLOB ? OR r.publish_key GLOB ?) AND ? >= 4 AND r.apk_version > ?
+      AND (coalesce(a.scope,0)=0 OR EXISTS(SELECT 1 FROM json_each(a.sources) j
+        WHERE json_extract(j.value,'$.code')=? AND json_extract(j.value,'$.hash')=?))
       ORDER BY apk_version DESC,revision DESC LIMIT 1`)
-      .bind(version, version, expectedSigner, protocol, `manual:${expectedSigner}:*`, protocol, version).first()
+      .bind(version, version, expectedSigner, protocol, `manual:${expectedSigner}:*`, `hosted:${expectedSigner}:*`, protocol, version, version, hash).first()
     : null;
   const timestamp = Math.floor(Date.now() / 1000);
   return {
@@ -313,7 +334,7 @@ export async function publicUpdate(db, version, expectedSigner, origin, protocol
 
 export async function readPublishedApk(db, bucket, version, sha) {
   const row = await db.prepare(`SELECT r.apk_version,r.apk_sha256,r.apk_size FROM releases r
-    JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url AND r.publish_key NOT GLOB 'manual:*'
+    JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url AND r.publish_key NOT GLOB 'manual:*' AND r.publish_key NOT GLOB 'hosted:*'
     WHERE r.kind='apk' AND r.removed_at IS NULL AND r.apk_version=? AND r.apk_sha256=?`)
     .bind(version, sha).first();
   assert(row, 404, "APK não encontrado.");

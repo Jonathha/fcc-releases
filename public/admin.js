@@ -32,13 +32,14 @@ function route() {
   const id = location.hash.slice(1) || 'visao-geral';
   const target = pages.find(page => page.id === id) || pages[0];
   pages.forEach(page => { page.hidden = page !== target; });
-  const navId = target.id === 'nova' ? 'visao-geral' : target.id;
+  const navId = target.id === 'nova' ? 'atualizacoes' : target.id;
   nav.forEach(link => {
     if (link.dataset.page === navId) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   });
   target.querySelector('h1')?.focus({ preventScroll: true });
   window.scrollTo(0, 0);
+  refresh(true);
 }
 
 window.addEventListener('hashchange', route);
@@ -48,7 +49,7 @@ function releaseRow(row) {
   const details = el('div');
   const meta = el('div', '', 'history-meta');
   meta.append(
-    el('span', row.removedAt ? 'Retirada' : 'Publicada', `badge ${row.removedAt ? 'retired' : 'good'}`),
+    el('span', row.deleted ? 'Excluída' : row.removedAt ? (row.managed ? 'Pausada' : 'Retirada') : 'Publicada', `badge ${row.removedAt ? 'retired' : 'good'}`),
     el('span', `${updateBadge(row)} · Revisão ${row.revision}`, 'muted'),
     el('span', `Versão ${row.versionName} · código ${row.versionCode}`, 'muted'),
   );
@@ -57,11 +58,22 @@ function releaseRow(row) {
   details.append(meta, el('h3', row.title));
   if (row.notes) details.append(el('p', row.notes, 'muted'));
   entry.append(details);
-  if (!row.removedAt) {
+  if (row.hash) details.append(hashes(row.hash));
+  if (row.sources?.length) details.append(el('small', 'Público · ' + row.sources.map(s => s.code + ' (' + s.hash.slice(0, 8) + ')').join(', ')));
+  if (row.managed && !row.deleted) {
+    const actions = el('div', '', 'row-actions');
+    actions.append(action(row.removedAt ? 'Retomar' : 'Pausar', () => change(row, row.removedAt ? 'resume' : 'pause')),
+      action('Excluir link', () => change(row, 'delete'), true));
+    entry.append(actions);
+  } else if (!row.removedAt) {
     const remove = el('button', 'Retirar do ar', 'button secondary');
     remove.type = 'button';
     remove.addEventListener('click', () => removeRelease(row));
-    entry.append(remove);
+    const actions = el('div', '', 'row-actions');
+    actions.append(remove, action('Excluir link', () => change(row, 'delete'), true));
+    entry.append(actions);
+  } else if (!row.deleted) {
+    entry.append(action('Excluir link', () => change(row, 'delete'), true));
   }
   return entry;
 }
@@ -80,7 +92,7 @@ function renderRows() {
   const totals = state.totals ?? { live: 0, removed: 0 };
   $('#metrics').replaceChildren(
     metric('Publicadas', totals.live ?? 0),
-    metric('Retiradas', totals.removed ?? 0),
+    metric('Inativas', totals.removed ?? 0),
   );
   $('#all-list').setAttribute('aria-busy', 'false');
   $('#recent-list').setAttribute('aria-busy', 'false');
@@ -132,6 +144,7 @@ function confirmPublish({ title, message, preview, action }) {
   $('#confirm-yes').textContent = action;
   return new Promise(resolve => {
     dialog.addEventListener('close', () => resolve(dialog.returnValue === 'accept'), { once: true });
+    dialog.returnValue = '';
     dialog.showModal();
   });
 }
@@ -176,11 +189,13 @@ form.addEventListener('submit', async event => {
   const notes = String(data.get('notes') ?? '').trim();
   if (!title) return draftError('Preencha o título.');
   const requestData = {
-    kind: 'apk', delivery: 'manual', url: apkUrl.value.trim(), title, notes,
-    versionCode: Number(version.value), versionName: data.get('versionName').trim(),
+    kind: 'apk', title, notes, scope: Number(data.get('scope')),
+    ...(source.value ? { delivery: 'hosted', versionCode: Number(source.value) } :
+      { delivery: 'manual', url: apkUrl.value.trim(), versionCode: Number(version.value), versionName: data.get('versionName').trim() }),
   };
 
   state.busy = true;
+  source.disabled = true;
   version.disabled = true;
   apkUrl.readOnly = true;
   updateSubmit();
@@ -202,7 +217,8 @@ form.addEventListener('submit', async event => {
     if (!goToLogin(error)) draftError(error.message);
   } finally {
     state.busy = false;
-    version.disabled = false;
+    source.disabled = false;
+    syncSource();
     apkUrl.readOnly = false;
     submit.textContent = 'Publicar';
     updateSubmit();
@@ -216,6 +232,191 @@ $('#signout').addEventListener('click', async () => {
     location.replace('/admin/');
   }
 });
+
+const source = $('#source');
+let devicePage = 1, onlyOnline = false, sequence = 0, fetchingBuilds = false, generating = false;
+const formatTime = value => new Date(value).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+const jsonPost = data => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+
+function hashes(hash, id) {
+  const box = el('details');
+  box.append(el('summary', id ? 'ID completo e SHA-256' : 'SHA-256'));
+  if (id) box.append(el('code', id));
+  box.append(el('code', hash));
+  return box;
+}
+
+function action(label, handler, danger = false) {
+  const button = el('button', label, 'button secondary' + (danger ? ' danger' : ''));
+  button.type = 'button';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try { await handler(); }
+    catch (error) { if (!goToLogin(error)) feedback(error.message, true); }
+    finally { button.disabled = false; }
+  });
+  return button;
+}
+
+async function change(row, operation) {
+  const del = operation === 'delete';
+  const title = del ? 'Excluir link' : operation === 'pause' ? 'Pausar distribuição' : 'Retomar distribuição';
+  if (!await confirmPublish({ title: title + '?', action: title, preview: row.title,
+    message: del ? 'O link sai do catálogo em definitivo. O histórico, o hash e a compilação no GitHub permanecem.' :
+      operation === 'pause' ? 'A oferta deixa de aparecer nas próximas consultas.' : 'A oferta volta para o público selecionado.' })) return;
+  await api('/api/admin/releases/' + row.revision + '/' + operation, jsonPost({}));
+  await loadReleases();
+  feedback(del ? 'Link excluído.' : operation === 'pause' ? 'Distribuição pausada.' : 'Distribuição retomada.');
+}
+
+function syncSource() {
+  const hosted = Boolean(source.value);
+  $('#external').hidden = hosted;
+  $('#external').querySelectorAll('input').forEach(input => { input.disabled = hosted; });
+}
+source.addEventListener('change', syncSource);
+
+function buildRow(file) {
+  const row = el('article', '', 'update-row');
+  const info = el('div');
+  info.append(el('h3', file.name + ' · código ' + file.code),
+    el('p', (file.live ? 'Em distribuição' : 'Privado') + ' · ' +
+      (file.size / 1048576).toFixed(1) + ' MB · ' + formatTime(file.ready * 1000), 'muted'), hashes(file.hash));
+  const actions = el('div', '', 'row-actions');
+  const download = el('a', 'Baixar APK', 'button secondary');
+  download.href = '/api/admin/download/' + file.code + '/' + file.hash;
+  download.download = 'fcc-' + file.code + '.apk';
+  actions.append(download, action('Distribuir', () => {
+    source.value = String(file.code);
+    syncSource();
+    location.hash = 'nova';
+  }));
+  row.append(info, actions);
+  return row;
+}
+
+async function loadBuilds() {
+  if (fetchingBuilds || state.busy) return;
+  fetchingBuilds = true;
+  $('#sync-builds').disabled = true;
+  try {
+    const data = await api('/api/admin/builds');
+    $('#connection').textContent = data.error || (data.connected ? 'GitHub configurado' : 'GitHub App pendente');
+    $('#generate').disabled = !data.connected || generating;
+    if (!data.connected) $('#build-status').textContent = 'Configure a instalação do GitHub App no Worker para liberar a compilação.';
+    if (state.busy) return;
+    const selected = source.value;
+    const options = data.files.map(f => new Option(f.name + ' · código ' + f.code, String(f.code)));
+    source.replaceChildren(new Option('Link externo', ''), ...options);
+    if (data.files.some(f => String(f.code) === selected)) source.value = selected;
+    syncSource();
+    const labels = { queued: 'Na fila', waiting: 'Aguardando aprovação', pending: 'Pendente', in_progress: 'Compilando',
+      cancelled: 'Cancelada', success: 'Concluída', failure: 'Falhou', timed_out: 'Tempo esgotado', skipped: 'Ignorada' };
+    const rows = data.jobs.filter(j => !data.files.some(f => f.code === j.code)).map(job => {
+      const line = el('article', '', 'update-row');
+      line.append(el('h3', job.name + ' · código ' + job.code), el('span', labels[job.status] || 'Aguardando confirmação', 'badge neutral'));
+      return line;
+    });
+    rows.push(...data.files.map(buildRow));
+    $('#builds').replaceChildren(...(rows.length ? rows : [el('p', 'Nenhuma compilação por aqui ainda.', 'muted')]));
+  } catch (error) {
+    if (!goToLogin(error)) $('#build-status').textContent = error.message;
+  } finally {
+    fetchingBuilds = false;
+    $('#sync-builds').disabled = false;
+  }
+}
+
+$('#build-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (generating || !state.authorized) return;
+  const data = new FormData(event.target);
+  generating = true;
+  $('#generate').disabled = true;
+  $('#build-status').textContent = 'Solicitando compilação…';
+  try {
+    const result = await api('/api/admin/builds', jsonPost({versionName: data.get('versionName').trim(), versionCode: Number(data.get('versionCode'))}));
+    $('#build-status').textContent = 'Compilação solicitada' + (result.run ? ' · execução ' + result.run : '') + '. O APK ficará privado.';
+    event.target.reset();
+  } catch (error) {
+    if (!goToLogin(error)) $('#build-status').textContent = error.message;
+  } finally {
+    generating = false;
+    $('#generate').disabled = false;
+    await loadBuilds();
+  }
+});
+$('#sync-builds').addEventListener('click', loadBuilds);
+
+async function presence() {
+  const seq = ++sequence;
+  try {
+    const data = await api('/api/admin/devices?page=' + devicePage + '&online=' + Number(onlyOnline));
+    if (seq !== sequence) return;
+    const count = onlyOnline ? data.online : data.total;
+    const pages = Math.max(1, Math.ceil(count / 5));
+    if (devicePage > pages) { devicePage = pages; return presence(); }
+    $('#online-count').textContent = data.online;
+    $('#total-count').textContent = data.total;
+    $('#checked-at').textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR');
+    $('#versions').replaceChildren(...data.versions.map(v => {
+      const item = el('div', '', 'usage');
+      const meta = el('div', '', 'usage-title');
+      meta.append(el('strong', 'Código ' + v.code + ' · ' + v.hash.slice(0, 8)),
+        el('span', v.online + ' online · ' + v.total + ' no total'));
+      const bar = el('progress');
+      bar.max = data.total;
+      bar.value = v.total;
+      bar.setAttribute('aria-label', 'Dispositivos com o código ' + v.code);
+      item.append(meta, bar, el('small', 'Última atividade em ' + formatTime(v.last)));
+      return item;
+    }));
+    if (!data.total) $('#versions').append(el('p', 'Ainda não há dispositivos verificados.', 'muted'));
+    $('#device-count').textContent = count + (count === 1 ? ' dispositivo' : ' dispositivos');
+    $('#page').textContent = devicePage + ' de ' + pages;
+    $('#prev').disabled = devicePage === 1;
+    $('#next').disabled = devicePage === pages;
+    const expanded = new Set([...$('#device-list').querySelectorAll('details[open]')].map(box => box.dataset.id));
+    $('#device-list').replaceChildren(...data.devices.map(device => {
+      const item = el('article', '', 'update-row');
+      const line = el('div', '', 'usage-title');
+      line.append(el('strong', 'ID ' + device.id.slice(0, 12)),
+        el('span', device.online ? 'Online' : 'Offline', device.online ? 'badge good' : 'badge neutral'));
+      const box = hashes(device.hash, device.id);
+      box.dataset.id = device.id;
+      box.open = expanded.has(device.id);
+      item.append(line, el('time', 'Código ' + device.code + ' · ' + formatTime(device.seen)), box);
+      return item;
+    }));
+    if (!count) $('#device-list').append(el('p', onlyOnline ? 'Nenhum dispositivo online.' : 'Nenhuma instalação verificada.', 'muted'));
+  } catch (error) {
+    if (seq === sequence && !goToLogin(error)) {
+      $('#checked-at').textContent = 'Atividade indisponível';
+      $('#device-count').textContent = error.message;
+      $('#online-count').textContent = '—';
+      $('#device-list').replaceChildren();
+    }
+  }
+}
+
+function filterDevices(online) {
+  devicePage = 1;
+  onlyOnline = online;
+  $('#show-all').setAttribute('aria-pressed', String(!online));
+  $('#show-online').setAttribute('aria-pressed', String(online));
+  presence();
+}
+$('#open-online').onclick = $('#show-online').onclick = () => filterDevices(true);
+$('#show-all').onclick = () => filterDevices(false);
+$('#prev').onclick = () => { devicePage--; presence(); };
+$('#next').onclick = () => { devicePage++; presence(); };
+function refresh(initial = false) {
+  if (!state.authorized || document.hidden) return;
+  if (!$('#dispositivos').hidden || !$('#visao-geral').hidden) presence();
+  if (!$('#compilacoes').hidden || (initial && !$('#nova').hidden)) loadBuilds();
+}
+setInterval(() => refresh(), 20000);
+document.addEventListener('visibilitychange', () => refresh(true));
 
 async function start() {
   try {

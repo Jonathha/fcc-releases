@@ -1,7 +1,7 @@
 name = "fcc-releases"
 main = "worker/index.mjs"
 compatibility_date = "2026-12-01"
-compatibility_flags = ["fetch_redirect_error"]
+compatibility_flags = ["fetch_redirect_error", "nodejs_compat"]
 keep_vars = true
 
 [vars]

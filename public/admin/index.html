@@ -7,7 +7,8 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
-<script type="module" src="/admin.js?v=manual1"></script>
+<link rel="stylesheet" href="/console.css?v=2">
+<script type="module" src="/admin.js?v=console2"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -16,8 +17,10 @@
    <a class="brand" href="/admin/" aria-label="Painel FCC Releases"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m6 7 5 5-5 5m8 0h4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>FCC <b>Releases</b></span></a>
    <span class="side-label">Administração</span>
    <nav id="nav" class="side-nav" aria-label="Seções do painel">
-     <a href="#visao-geral" data-page="visao-geral" aria-current="page">Visão geral</a>
-     <a href="#atualizacoes" data-page="atualizacoes">Atualizações</a>
+     <a href="#visao-geral" data-page="visao-geral"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Visão geral</a>
+     <a href="#compilacoes" data-page="compilacoes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"/></svg>Compilações</a>
+     <a href="#atualizacoes" data-page="atualizacoes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3 M6 9l6-6 6 6 M3 14v6h18v-6"/></svg>Distribuição</a>
+     <a href="#dispositivos" data-page="dispositivos"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2z M11 18h2"/></svg>Dispositivos</a>
    </nav>
    <a class="site-link" href="/">Ver site público</a>
  </aside>
@@ -26,22 +29,50 @@
    <div id="dashboard-notice" class="feedback" role="status" hidden></div>
    <section id="visao-geral" class="panel">
      <div class="section-heading"><div><p class="eyebrow">Painel de distribuição</p><h1 tabindex="-1">Visão geral</h1><p class="lede">Publique e distribua APKs assinados do aplicativo.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
+     <section class="pulse" aria-label="Atividade do aplicativo">
+       <div><span class="live-label">Online agora</span><strong id="online-count">—</strong><a href="#dispositivos" id="open-online">Ver dispositivos online →</a></div>
+       <div><span>Dispositivos verificados</span><strong id="total-count">—</strong><small id="checked-at">Consultando atividade…</small></div>
+     </section>
      <div class="metrics" id="metrics" aria-label="Contagem de atualizações" aria-busy="true"></div>
+     <section class="card stack"><div class="section-heading compact"><h2>Uso por versão</h2><a href="#dispositivos" class="quiet-link">Ver dispositivos</a></div><div id="versions"></div></section>
      <section class="card stack" aria-labelledby="recent-title"><div class="section-heading compact"><div><h2 id="recent-title">Atividade recente</h2><p class="muted">Publicações e retiradas neste painel.</p></div><a class="quiet-link" href="#atualizacoes">Ver histórico</a></div><div id="recent-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div></section>
      <section class="card stack"><h2>Acesso</h2><p class="muted">O painel e as ações de publicação exigem acesso de administrador.</p><button id="signout" class="button secondary" type="button" disabled>Sair do painel</button></section>
    </section>
+   <section id="compilacoes" class="panel" hidden>
+     <div class="section-heading"><div><p class="eyebrow">GitHub App</p><h1 tabindex="-1">Compilações</h1><p class="lede">Gere o APK assinado a partir da main. Ele fica privado até a publicação.</p></div><button type="button" class="button secondary" id="sync-builds">Atualizar</button></div>
+     <form class="card stack" id="build-form">
+       <div class="section-heading compact"><h2>Gerar APK</h2><span id="connection" role="status" class="badge neutral">Consultando…</span></div>
+       <div class="pair"><label>Nome da versão<input name="versionName" placeholder="Ex.: 2.1" maxlength="50" required></label><label>Código interno<input type="number" name="versionCode" min="2" max="999999999" required placeholder="Ex.: 134"></label></div>
+       <div class="form-actions"><button type="submit" id="generate" class="button primary" disabled>Gerar APK</button></div>
+       <p id="build-status" class="hint" role="status"></p>
+     </form>
+     <section class="card stack"><h2>Fila e arquivos</h2><div id="builds"></div></section>
+   </section>
+   <section id="dispositivos" class="panel" hidden>
+     <div class="section-heading"><div><p class="eyebrow">Atividade do app</p><h1 tabindex="-1">Dispositivos</h1><p class="lede">Um ID por dispositivo e perfil Android verificado. Online indica atividade nos últimos 150 segundos.</p></div></div>
+     <section class="card stack">
+       <div class="section-heading compact"><div class="segmented"><button type="button" aria-pressed="true" id="show-all">Todos</button><button type="button" aria-pressed="false" id="show-online">Online</button></div><span id="device-count" class="hint" role="status"></span></div>
+       <div id="device-list"></div>
+       <div class="pager"><button class="button secondary" type="button" id="prev" disabled>Anterior</button><span id="page"></span><button class="button secondary" type="button" id="next" disabled>Próxima</button></div>
+     </section>
+   </section>
    <section id="atualizacoes" class="panel" hidden>
-     <div class="section-heading"><div><p class="eyebrow">Publicação</p><h1 tabindex="-1">Atualizações</h1><p class="lede">Consulte APKs publicados e retirados.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
-     <section class="card stack" aria-label="Histórico de publicação"><div class="segmented" aria-label="Filtrar atualizações" id="filters"><button type="button" aria-pressed="true" data-filter="all">Todas</button><button type="button" data-filter="published" aria-pressed="false">Publicadas</button><button type="button" data-filter="removed" aria-pressed="false">Retiradas</button></div><div id="all-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div><button type="button" class="button secondary more-button" id="more-releases" hidden>Carregar atualizações anteriores</button></section>
+     <div class="section-heading"><div><p class="eyebrow">Publicação</p><h1 tabindex="-1">Atualizações</h1><p class="lede">Gerencie os links e o público de cada versão.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
+     <section class="card stack" aria-label="Histórico de publicação"><div class="segmented" aria-label="Filtrar atualizações" id="filters"><button type="button" aria-pressed="true" data-filter="all">Todas</button><button type="button" data-filter="published" aria-pressed="false">Publicadas</button><button type="button" data-filter="removed" aria-pressed="false">Inativas</button></div><div id="all-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div><button type="button" class="button secondary more-button" id="more-releases" hidden>Carregar atualizações anteriores</button></section>
    </section>
    <section id="nova" class="panel" hidden>
-     <div class="section-heading"><div><a href="#visao-geral" class="quiet-link">Voltar para o painel</a><h1 tabindex="-1">Nova atualização por APK</h1><p class="lede">Informe a versão e cole o link do APK correspondente.</p></div></div>
+     <div class="section-heading"><div><a href="#visao-geral" class="quiet-link">Voltar para o painel</a><h1 tabindex="-1">Nova atualização por APK</h1><p class="lede">Escolha um APK gerado ou informe um link direto.</p></div></div>
      <form class="stack" id="draft-form">
        <section class="card stack" aria-labelledby="apk-title"><h2 id="apk-title">Arquivo da atualização</h2>
+         <label>Origem<select id="source"><option value="">Link externo</option></select></label>
+         <div class="stack" id="external">
          <label>Versão do APK<input name="versionName" required maxlength="50" placeholder="Ex.: 2.0"></label>
          <label>Código interno do APK (versionCode)<input name="versionCode" id="apk-build" type="number" min="1" max="2147483647" required placeholder="Ex.: 133"></label>
          <label>Link direto do APK<input name="url" id="apk-url" type="text" inputmode="url" required maxlength="2048" autocomplete="url" placeholder="https://arquivos.exemplo.com/free-claude-code.apk" aria-describedby="apk-link-help"></label>
          <p id="apk-link-help" class="hint">Use um link HTTPS de download direto, sem login.</p>
+         </div>
+         <label>Quem recebe a atualização<select name="scope"><option value="0">Todas as versões anteriores</option><option value="1">Apenas a versão atual</option><option value="3">Versão atual e duas anteriores</option></select></label>
+         <p class="hint" id="scope-help">Os grupos restritos usam o código e o hash das versões publicadas anteriores ao novo APK. Exigem uma instalação verificada.</p>
        </section>
        <section class="card stack" aria-labelledby="details-title"><h2 id="details-title">Detalhes da oferta</h2>
          <label>Título<input name="title" required maxlength="100" placeholder="Ex.: Melhorias e correções"></label>

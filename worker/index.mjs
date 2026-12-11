@@ -1,3 +1,5 @@
+import {setup,dispatch,builds,receivePart,finishUpload,stagedFile,changeRelease} from "./distribution.mjs";
+import {heartbeat,dashboard,sourceHash} from "./presence.mjs";
 import {admin} from "./auth.mjs";
 import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
 import {HttpError,apkInput,assert,base64url,boundedBody,enc,queryInt,sameOrigin,verifyPublishedApk,verifySecret} from "./policy.mjs";
@@ -44,6 +46,7 @@ export function makeHandler(fetcher=fetch) {
       const u=new URL(req.url), p=u.pathname, m=req.method;
       // Reject all encodings on privileged paths, including encoded separators.
       if(/^\/(api|admin)/.test(p)&&!/^\/[a-z0-9./_-]*$/.test(p))throw missing();
+      if(p.startsWith("/api/admin/") || p.startsWith("/api/v1/") || p.startsWith("/api/internal/apk/"))await setup(env.DB);
       const localAuth=passwordMode(env);
       if(p==="/api/auth/login" || p==="/api/auth/logout"){
         if(!localAuth)throw missing();
@@ -76,6 +79,25 @@ export function makeHandler(fetcher=fetch) {
           if(localAuth)return json({ok:true,redirect:"/admin/login/"},200,{"Set-Cookie":await logout(req,env)});
           return json({ok:true,redirect:"/cdn-cgi/access/logout"});
         }
+        if(p==="/api/admin/devices" && m==="GET")return json(await dashboard(env.DB,queryInt(u.searchParams.get("page")??"1",1),u.searchParams.get("online")==="1"));
+        if(p==="/api/admin/builds"){
+          if(m==="GET")return json(await builds(env,fetcher));
+          if(m!=="POST")throw method();
+          sameOrigin(req);
+          return json(await dispatch(env,await boundedBody(req),fetcher),202);
+        }
+        const change=/^\/api\/admin\/releases\/(\d+)\/(pause|resume|delete)$/.exec(p);
+        if(change && m==="POST"){
+          sameOrigin(req);
+          return json(await changeRelease(env.DB,queryInt(change[1],1),change[2],email));
+        }
+        const download=/^\/api\/admin\/download\/(\d+)\/([a-f0-9]{64})$/.exec(p);
+        if(download && m==="GET"){
+          const file=await stagedFile(env,queryInt(download[1],1),download[2],true);
+          assert(file,404,"APK indisponível.");
+          return new Response(file.body,{headers:{...RESPONSE_HEADERS,"Content-Type":"application/vnd.android.package-archive",
+            "Content-Disposition":'attachment; filename="fcc-'+download[1]+'.apk"',"Cache-Control":"private, no-store"}});
+        }
         if(p==="/api/admin/apk/builds"){
           if(m!=="GET")throw method();
           return json(await approvedBuilds(env.DB,env.APK_CERT_SHA256));
@@ -93,7 +115,7 @@ export function makeHandler(fetcher=fetch) {
           sameOrigin(req);
           const body=await boundedBody(req);
           assert(body?.kind==="apk",400,"O painel aceita somente atualizações por APK.");
-          if(body.delivery==="manual")return json(await publishManualApk(env.DB,body,email,env.APK_CERT_SHA256,u.origin,fetcher),201);
+          if(body.delivery==="manual" || body.delivery==="hosted")return json(await publishManualApk(env.DB,body,email,env.APK_CERT_SHA256,u.origin,fetcher),201);
           if(body.delivery==="direct")return json(await publishDirectApk(env.DB,body,email,env.APK_CERT_SHA256,u.origin),201);
           return json(await publishApk(env.DB,body,email,env.APK_CERT_SHA256,env.APK_STORE,fetcher),201);
         }
@@ -105,12 +127,23 @@ export function makeHandler(fetcher=fetch) {
         }
         if(p.startsWith("/api/")||p==="/api/admin")throw missing();
       }
+      if(p==="/api/v1/presence" && m==="POST"){
+        await enforcePublicLimit(req,env);
+        return json(await heartbeat(env,await boundedBody(req,36000),fetcher));
+      }
+      const part=/^\/api\/internal\/apk\/part\/([0-7])$/.exec(p);
+      if(part && m==="PUT"){
+        await enforcePublicLimit(req,env);
+        return json(await receivePart(req,env,Number(part[1])));
+      }
       if(p==="/api/internal/apk/proof"){
         if(m!=="POST")throw method();
         await enforcePublicLimit(req,env);
         const raw=await verifiedBuild(await boundedBody(req,4_000),env.APK_BUILD_PUBLIC_KEY);
         const data=apkInput(raw,env.APK_CERT_SHA256,()=>directBuildRef(raw.versionCode,raw.sha256));
-        return json(await saveBuiltApk(env.DB,data),201);
+        const result=await saveBuiltApk(env.DB,data);
+        if(raw.parts)await finishUpload(env,data,raw.parts);
+        return json(result,201);
       }
       if(p==="/api/internal/apk"){
         if(m!=="POST")throw method();
@@ -127,7 +160,7 @@ export function makeHandler(fetcher=fetch) {
         assert(protocol<=4,400,"Protocolo de atualização não suportado.");
         const clientRevision=queryInt(u.searchParams.get("revision")??"0",0);
         await enforcePublicLimit(req,env);
-        return json(await sign(await publicUpdate(env.DB,version,env.APK_CERT_SHA256,u.origin,protocol,clientRevision),env));
+        return json(await sign(await publicUpdate(env.DB,version,env.APK_CERT_SHA256,u.origin,protocol,clientRevision,await sourceHash(env.DB,req,version)),env));
       }
       if(p==="/api/v1/releases"){
         if(m!=="GET")throw method();
@@ -140,7 +173,9 @@ export function makeHandler(fetcher=fetch) {
         if(m!=="GET")throw method();
         const version=queryInt(apk[1],1);
         await enforcePublicLimit(req,env);
-        const file=await readPublishedApk(env.DB,env.APK_STORE,version,apk[2]);
+        const installed=Number(req.headers.get("X-FCC-Version"));
+        const source=installed>0 && Number.isSafeInteger(installed) ? await sourceHash(env.DB,req,installed) : "";
+        const file=await stagedFile(env,version,apk[2],false,installed||0,source)??await readPublishedApk(env.DB,env.APK_STORE,version,apk[2]);
         return new Response(file.body,{headers:{...RESPONSE_HEADERS,
           "Content-Type":"application/vnd.android.package-archive","Content-Length":String(file.size),
           "Content-Disposition":file.httpMetadata?.contentDisposition??`attachment; filename="free-claude-code-${version}.apk"`,
