@@ -47,8 +47,8 @@ expiração e e-mail do token. Sem configuração, o painel falha fechado.
    chave pública fixada. O registro não publica nada.
 3. Hospede o APK exato em qualquer serviço que forneça um link HTTPS direto,
    estável e sem login. O painel não baixa o arquivo para testar o link.
-4. No painel, escolha a compilação e cole o link. Informe o título,
-   as notas e a menor versão compatível e confirme a publicação.
+4. No painel, cole o link da última compilação assinada, informe o título
+   e as notas e clique em Publicar. A oferta inclui todas as versões anteriores.
 
 O site entrega um manifesto assinado com a URL e os dados da compilação
 oficial. O app baixa da origem escolhida e exige o mesmo tamanho, SHA-256,

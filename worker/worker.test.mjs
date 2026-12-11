@@ -178,7 +178,7 @@ test("direct APK offers do not fetch the source or use R2 and preserve legacy cl
   const input={delivery:"direct",url:source,versionCode:NEXT_VERSION};
   const wrong=await request("/api/admin/releases",{auth:true,method:"POST",body:{...input,kind:"apk",title:"APK",minVersion:120,sha256:"0".repeat(64)}});
   assert.equal(wrong.status,409);
-  const publication={...input,kind:"apk",title:"APK",minVersion:120,sha256:APK_HASH,
+  const publication={delivery:"direct",url:source,kind:"apk",title:"APK",
     requestId:"351fff09-f6c5-4cca-a5af-64dcd989bcfa"};
   const offer=await request("/api/admin/releases",{auth:true,method:"POST",body:publication});
   assert.equal(offer.status,201);
