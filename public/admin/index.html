@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
-<script type="module" src="/admin.js?v=versions3"></script>
+<script type="module" src="/admin.js?v=versions4"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -40,6 +40,12 @@
        <section class="card stack" aria-labelledby="apk-title"><h2 id="apk-title">Arquivo da atualização</h2>
          <label>Versão do APK<select name="versionCode" id="apk-build" required disabled><option value="">Carregando versões…</option></select></label>
          <p id="apk-status" class="hint" role="status"></p>
+         <div class="form-actions">
+           <button class="button secondary" type="button" id="reload-builds" disabled>Atualizar lista</button>
+           <button class="button secondary" type="button" id="import-build" disabled>Importar versão</button>
+         </div>
+         <input type="file" id="build-proof" accept=".json,application/json" hidden>
+         <p class="hint">Se a versão não aparecer, importe o build-proof.json do pacote fcc-release-apk. Para gerar o pacote, abra a <a class="quiet-link" href="https://github.com/Jonathha/free-claude-code/actions/workflows/git-runtime.yml" target="_blank" rel="noopener">compilação no GitHub</a> na main, marque a opção de release e informe um código maior e o nome da versão.</p>
          <label>Link direto do APK<input name="url" id="apk-url" type="text" inputmode="url" required maxlength="2048" autocomplete="url" placeholder="https://arquivos.exemplo.com/free-claude-code.apk" aria-describedby="apk-link-help"></label>
          <p id="apk-link-help" class="hint">Use um link HTTPS de download direto, sem login.</p>
        </section>

@@ -8,9 +8,12 @@ const submit = $('#save-draft');
 const version = $('#apk-build');
 const versionStatus = $('#apk-status');
 const apkUrl = $('#apk-url');
+const reloadBuilds = $('#reload-builds');
+const importBuild = $('#import-build');
+const proof = $('#build-proof');
 const pages = [...document.querySelectorAll('.panel')];
 const nav = [...document.querySelectorAll('[data-page]')];
-const state = { rows: [], nextBefore: null, filter: 'all', busy: false, authorized: false };
+const state = { rows: [], nextBefore: null, filter: 'all', busy: false, loadingVersions: false, authorized: false };
 
 function feedback(message, error = false) {
   notice.textContent = message;
@@ -154,14 +157,29 @@ async function removeRelease(row) {
 }
 
 function updateSubmit() {
-  submit.disabled = state.busy || !version.value || !apkUrl.value.trim();
+  reloadBuilds.disabled = importBuild.disabled = !state.authorized || state.busy || state.loadingVersions;
+  submit.disabled = state.busy || state.loadingVersions || !version.value || !apkUrl.value.trim();
 }
 
-async function loadVersions() {
+async function loadVersions(file = null) {
+  if (state.loadingVersions) return;
+  state.loadingVersions = true;
+  const previous = version.value;
+  versionStatus.textContent = file ? 'Verificando assinatura…' : '';
   version.disabled = true;
   version.replaceChildren(new Option('Carregando versões…', ''));
   updateSubmit();
   try {
+    let selected = previous;
+    if (file) {
+      if (file.size > 4000) throw new Error('Escolha o arquivo build-proof.json da compilação.');
+      const body = await file.text();
+      await api('/api/internal/apk/proof', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+      });
+      const payload = JSON.parse(body).payload.replace(/-/g, '+').replace(/_/g, '/');
+      selected = String(JSON.parse(atob(payload)).versionCode);
+    }
     const { builds } = await api('/api/admin/apk/builds');
     version.replaceChildren(new Option(builds.length ? 'Escolha a versão' : 'Nenhuma versão disponível', ''));
     for (const build of builds) {
@@ -169,16 +187,26 @@ async function loadVersions() {
       option.dataset.hash = build.sha256;
       version.add(option);
     }
-    if (builds.length === 1) version.selectedIndex = 1;
+    version.value = selected;
+    if (!version.value) version.selectedIndex = !file && builds.length === 1 ? 1 : 0;
     versionStatus.textContent = builds.length ? '' : 'Cadastre uma nova compilação assinada. Versões já publicadas não aparecem aqui.';
+    if (file) versionStatus.textContent = version.value ? 'Versão verificada. Confira o link do APK antes de publicar.' : 'Versão registrada, mas fora da lista disponível. Confira o histórico de publicações.';
   } catch (error) {
     version.replaceChildren(new Option('Versões indisponíveis', ''));
-    if (!goToLogin(error)) versionStatus.textContent = error.message;
+    if (file || !goToLogin(error)) versionStatus.textContent = error.message;
   }
+  state.loadingVersions = false;
   version.disabled = version.options.length < 2 || state.busy;
   updateSubmit();
 }
 
+reloadBuilds.addEventListener('click', () => loadVersions());
+importBuild.addEventListener('click', () => proof.click());
+proof.addEventListener('change', () => {
+  const file = proof.files[0];
+  proof.value = '';
+  if (file && !state.busy) loadVersions(file);
+});
 version.addEventListener('change', updateSubmit);
 apkUrl.addEventListener('input', updateSubmit);
 
@@ -209,7 +237,7 @@ form.addEventListener('submit', async event => {
   state.busy = true;
   version.disabled = true;
   apkUrl.readOnly = true;
-  submit.disabled = true;
+  updateSubmit();
   submit.textContent = 'Publicando…';
   try {
     const request = await publicationRequest(requestData);
