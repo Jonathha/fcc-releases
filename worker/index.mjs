@@ -99,7 +99,7 @@ export function makeHandler(fetcher=fetch) {
           const key=await publicationKey({...dto,kind:"content"},email,body.requestId);
           const previous=await existingPublication(env.DB,key);
           if(previous)return json({revision:previous.revision},201);
-          const snapshot=await getSnapshot(await connectedGitHubEnv(env),dto.commit,fetcher);
+          const snapshot=await getSnapshot(await connectedGitHubEnv(env),dto.commit,fetcher,dto.paths);
           return json(await publishContent(env.DB,dto,snapshot,email,key),201);
         }
         const deleteMatch=/^\/api\/admin\/releases\/([0-9]+)$/.exec(p);
@@ -122,8 +122,10 @@ export function makeHandler(fetcher=fetch) {
         if(m!=="GET")throw method();
         const version=queryInt(u.searchParams.get("versionCode"),1);
         const clientRevision=queryInt(u.searchParams.get("revision")??"0",0);
+        const protocol=u.searchParams.get("protocol")??"1";
+        assert(protocol==="1"||protocol==="2",400,"Protocolo de atualização não suportado.");
         await enforcePublicLimit(req,env);
-        return json(await sign(await publicUpdate(env.DB,version,clientRevision,env.APK_CERT_SHA256),env));
+        return json(await sign(await publicUpdate(env.DB,version,clientRevision,env.APK_CERT_SHA256,Number(protocol)),env));
       }
       if(p==="/api/v1/releases"){
         if(m!=="GET")throw method();

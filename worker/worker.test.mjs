@@ -9,6 +9,7 @@ import {base64url,dec,digest,enc,from64,parseData} from "./policy.mjs";
 const SHA="a".repeat(40), TREE="b".repeat(40), SIGNER="c".repeat(64);
 const ADMIN="owner@example.test", TEAM="https://fcc-test.cloudflareaccess.com", AUD="test-fcc-releases-admin", SITE="https://fcc-releases.example.test";
 const JSON_BYTES=enc.encode(JSON.stringify({schema:1,title:"Bem-vindo!",message:"Um aviso de teste.",tone:"info"}));
+const INTERFACE_BYTES=enc.encode('{"schema":1,"welcome":"Olá","spacingDp":20}');
 const CI_TOKEN="test-token-for-isolated-deployment-only";
 const migration=["0001_releases.sql","0002_admin_sessions.sql","0003_admin_accounts.sql","0004_github_connection.sql","0005_security_limits.sql"].map(x=>
   readFileSync(new URL("../migrations/"+x,import.meta.url),"utf8")).join("\n");
@@ -55,6 +56,11 @@ const fixture=(opts={})=>{
     }]});
     if(u.pathname.endsWith("/commits/main")||u.pathname.endsWith("/commits/"+SHA))return Response.json({sha:SHA,commit:{tree:{sha:TREE}}});
     if(u.pathname.endsWith("/git/trees/"+TREE))return Response.json({tree:[{path:"updates/home.json",type:"blob"},{path:"app/Plain.kt",type:"blob"}],truncated:false});
+    if(u.pathname.endsWith("/contents/updates/interface.json")){
+      assert.equal(u.search,"?ref="+SHA);
+      const data=opts.interfaceBytes??INTERFACE_BYTES;
+      return Response.json({type:"file",path:"updates/interface.json",encoding:"base64",content:Buffer.from(data).toString("base64"),size:data.length});
+    }
     if(u.pathname.endsWith("/contents/updates/home.json")){
       assert.equal(u.search,"?ref="+SHA);
       const data=opts.bytes??JSON_BYTES;
@@ -115,26 +121,31 @@ test("reads supported paths from frozen commit; rejects bad refs, code, unsuppor
   assert.equal((await wrong.req("/api/admin/releases",{method:"POST",auth:true,body:{...valid,notes:"z".repeat(14000)}})).status,413);
 });
 
-test("signs targeted immutable updates, serves exact hashed bytes, audits and withdraws without deleting",async()=>{
+test("signs immutable GitHub metadata, audits and withdraws without serving file bytes",async()=>{
   const {req,env}=fixture();
   const created=await req("/api/admin/releases",{method:"POST",auth:true,body:valid});
   assert.equal(created.status,201);
   const {revision}=await created.json();
-  const current=await validatedManifest(await req("/api/v1/update?versionCode=132&revision=0"));
+  const current=await validatedManifest(await req("/api/v1/update?versionCode=132&revision=0&protocol=2"));
+  assert.equal(current.schema,2);
   assert.equal(current.forVersionCode,132);
   assert.equal(current.expiresAt-current.issuedAt,300);
   assert.equal(current.content.revision,revision);
   assert.equal(current.content.files[0].sha256,await digest(JSON_BYTES));
-  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=132&revision="+(revision+1)))).content,null);
-  const snapshot=await req(current.content.files[0].url);
-  assert.equal(snapshot.status,200);
-  assert.deepEqual(new Uint8Array(await snapshot.arrayBuffer()),JSON_BYTES);
-  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=131"))).content,null);
-  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=141"))).content,null);
+  assert.equal(current.content.files[0].commit,SHA);
+  assert.equal(current.content.files[0].url,"https://raw.githubusercontent.com/Jonathha/free-claude-code/"+SHA+"/updates/home.json");
+  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=132&revision="+(revision+1)+"&protocol=2"))).content.revision,revision);
+  assert.equal((await req("/api/v1/files/"+revision+"/home.json")).status,404);
+  assert.equal((await env.DB.prepare("SELECT contents FROM release_files WHERE revision=?").bind(revision).first()).contents,"");
+  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=132"))).content,null);
+  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=131&protocol=2"))).content,null);
+  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=141&protocol=2"))).content,null);
   assert.equal((await req("/api/v1/update?versionCode=0")).status,400);
   assert.equal((await req("/api/admin/releases/"+revision,{method:"DELETE",auth:true})).status,200);
-  assert.equal((await req(current.content.files[0].url)).status,404);
-  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=132&revision="+revision))).content,null);
+  const after=await validatedManifest(await req("/api/v1/update?versionCode=132&protocol=2"));
+  assert.equal(after.content.revision,revision);
+  assert.deepEqual(after.content.files,[]);
+  assert.deepEqual(after.content.withdrawn,[{path:"updates/home.json",revision}]);
   assert.deepEqual((await (await req("/api/v1/releases")).json()).releases,[]);
   const list=await (await req("/api/admin/releases",{auth:true})).json();
   assert.ok(list.releases[0].removedAt);
@@ -465,8 +476,8 @@ test("rejects noncanonical home data and never delivers mismatched stored bytes"
   assert.throws(()=>parseData(enc.encode('{"schema":1.0,"title":"A","message":"B"}')));
   const {req,env}=fixture();
   const {revision}=await (await req("/api/admin/releases",{method:"POST",auth:true,body:valid})).json();
-  await env.DB.prepare("UPDATE release_files SET contents=? WHERE revision=?").bind("{}",revision).all();
-  assert.equal((await req("/api/v1/files/"+revision+"/home.json")).status,503);
+  assert.equal((await env.DB.prepare("SELECT contents FROM release_files WHERE revision=?").bind(revision).first()).contents,"");
+  assert.equal((await req("/api/v1/files/"+revision+"/home.json")).status,404);
 });
 
 test("public protection applies before signing, history or file access",async()=>{
@@ -497,7 +508,7 @@ test("certificate rotation blocks stale registered APKs and previously published
   assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=132"))).apk,null);
   const content=await req("/api/admin/releases",{method:"POST",auth:true,body:valid});
   assert.equal(content.status,201);
-  assert.ok((await validatedManifest(await req("/api/v1/update?versionCode=132"))).content);
+  assert.ok((await validatedManifest(await req("/api/v1/update?versionCode=132&protocol=2"))).content);
 });
 
 test("global login limit shares a bounded window across IPs and expires",async()=>{
@@ -544,4 +555,52 @@ test("strong verifier remains compatible with optional additional Access protect
   const Cookie=response.headers.get("Set-Cookie").split(";")[0];
   assert.equal((await req("/api/admin/session",{Cookie})).status,401);
   assert.equal((await req("/api/admin/session",{Cookie,auth:true})).status,200);
+});
+
+test("protocol 2 publishes atomic resource batches, preserves omitted resources and isolates legacy clients",async()=>{
+  const {req,env}=fixture();
+  const publish=body=>req("/api/admin/releases",{method:"POST",auth:true,body:{...valid,...body}});
+  const bundle=async()=>await validatedManifest(await req("/api/v1/update?versionCode=132&protocol=2"));
+  const legacy=async()=>await validatedManifest(await req("/api/v1/update?versionCode=132"));
+  const first=await publish({paths:["updates/home.json","updates/interface.json"]});
+  assert.equal(first.status,201);
+  const {revision}=await first.json();
+  const initial=await bundle();
+  assert.equal(initial.schema,2);
+  assert.equal(initial.content.files.length,2);
+  assert.deepEqual(initial.content.withdrawn,[]);
+  assert.ok(initial.content.files.every(f=>f.revision===revision));
+  for(const file of initial.content.files){
+    assert.equal(file.commit,SHA);
+    assert.equal(file.url,"https://raw.githubusercontent.com/Jonathha/free-claude-code/"+SHA+"/"+file.path);
+    assert.equal(file.sha256,await digest(file.path==="updates/home.json"?JSON_BYTES:INTERFACE_BYTES));
+    assert.equal((await req("/api/v1/files/"+revision+"/"+file.path.split("/").pop())).status,404);
+  }
+  assert.equal((await legacy()).content,null);
+  const next=await publish({paths:["updates/interface.json"],title:"Layout"});
+  assert.equal(next.status,201);
+  const newer=(await next.json()).revision;
+  assert.deepEqual((await bundle()).content.files.map(f=>[f.path,f.revision]),[["updates/home.json",revision],["updates/interface.json",newer]]);
+  assert.equal((await legacy()).content,null);
+  assert.equal((await validatedManifest(await req("/api/v1/update?versionCode=141&protocol=2"))).content,null);
+  assert.equal((await req("/api/admin/releases/"+newer,{method:"DELETE",auth:true})).status,200);
+  const removed=await bundle();
+  assert.equal(removed.content.revision,newer);
+  assert.deepEqual(removed.content.files.map(f=>f.path),["updates/home.json"]);
+  assert.deepEqual(removed.content.withdrawn,[{path:"updates/interface.json",revision:newer}]);
+  assert.equal((await req("/api/admin/releases/"+revision,{method:"DELETE",auth:true})).status,200);
+  const cleared=(await bundle()).content;
+  assert.deepEqual(cleared.files,[]);
+  assert.deepEqual(cleared.withdrawn,[{path:"updates/home.json",revision},{path:"updates/interface.json",revision:newer}]);
+  assert.equal((await legacy()).content,null);
+  assert.equal((await publish({paths:["updates/interface.json","updates/interface.json"]})).status,400);
+  assert.equal((await publish({paths:["updates/unknown.json"]})).status,400);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM releases").first()).n,2);
+});
+
+test("invalid second resource cannot leave a partial release in D1",async()=>{
+  const {req,env}=fixture({interfaceBytes:enc.encode('{"schema":1,"welcome":"Oi","spacingDp":999}')});
+  assert.equal((await req("/api/admin/releases",{method:"POST",auth:true,body:{...valid,paths:["updates/home.json","updates/interface.json"]}})).status,400);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM releases").first()).n,0);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM release_files").first()).n,0);
 });

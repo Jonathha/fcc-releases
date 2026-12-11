@@ -94,13 +94,25 @@ certificado dos bytes do APK continua na compilação oficial e no Android.
 ## Revisão de conteúdo
 
 O painel compara commits GitHub e fixa o SHA escolhido no momento de salvar.
-A única superfície atualizável neste primeiro contrato é `updates/home.json`,
+O contrato legado (protocolo 1) distribui somente `updates/home.json`,
 dados estruturados com formato
 `{"schema":1,"title":"Novidades","message":"Texto do aviso","tone":"info"}`.
-`tone` é opcional: `neutral`, `info` ou `success`. Nenhum Kotlin, DEX, HTML,
-JavaScript ou biblioteca remota é executado. O D1 captura os bytes originais
-validados, o tamanho e o SHA-256. A remoção é lógica, com trilha de auditoria;
-o arquivo retirado passa a responder 404 pela API. O catálogo não lista retirados nem traz o link do APK; o app o recebe somente no manifesto assinado.
+`tone` é opcional: `neutral`, `info` ou `success`. O protocolo 2 também aceita `updates/interface.json`, com
+`{"schema":1,"welcome":"Como posso ajudar?","spacingDp":16}`.
+O app interpreta a saudação e o espaçamento por componentes Compose nativos.
+Uma publicação pode incluir ambos os arquivos, verificados no mesmo commit;
+apenas os metadados são gravados numa única transação. O protocolo 2 oferece a última revisão de cada
+recurso para a versão-alvo: omitir um recurso numa publicação não o remove.
+Retirar a publicação mais recente de um recurso o remove do lote, sem reativar
+automaticamente uma revisão anterior. O manifesto v2 registra a retirada
+assinada por caminho e revisão em `withdrawn`, inclusive quando todos os
+recursos foram retirados, para impedir a reativação de versões antigas. Clientes legados
+continuam recebendo apenas publicações antigas do protocolo 1. Nenhum Kotlin, DEX, HTML,
+JavaScript ou biblioteca remota é executado. Para novas publicações, o D1 guarda
+caminho, commit, tamanho e SHA-256, não os bytes: o app baixa o recurso diretamente
+do commit imutável no GitHub e verifica o hash informado no manifesto assinado.
+A remoção é lógica, com trilha de auditoria; arquivos legados retirados continuam
+respondendo 404 pela API. O catálogo não lista retirados nem traz o link do APK; o app o recebe somente no manifesto assinado.
 Retirar um anúncio não apaga um APK do GitHub Releases nem desinstala o APK de
 um usuário.
 
@@ -110,9 +122,17 @@ assinado por ECDSA P-256 com SHA-256; a assinatura WebCrypto é `r || s` (64
 bytes). O manifesto vincula `forVersionCode`, registra `issuedAt` e
 `expiresAt` em segundos Unix, e contém `apk` e `content` anuláveis. O app deve
 validar chave, assinatura, versão/intervalo de validade e cada SHA-256 antes de
-usar os bytes. Informe a maior revisão vista, inclusive após remoção. A API não
-oferece revisões anteriores à informada e devolve `content:null` sem revisão
-compatível segura para aquele cliente.
+usar os bytes. Informe a maior revisão vista, inclusive após remoção. No protocolo 1, a API não oferece revisões anteriores à informada e devolve
+`content:null` sem revisão compatível segura para aquele cliente.
+Use `protocol=2` para receber o estado completo por recurso, com as marcas de
+retirada; o cliente v2 verifica a monotonicidade de cada origem de recurso e
+aceita apenas URLs canônicas do repositório e commit assinados.
+
+Ao selecionar arquivos não compatíveis com recursos remotos, o painel
+encaminha a revisão para o fluxo de APK e filtra compilações registradas pelo
+commit selecionado. A compilação é iniciada separadamente no GitHub; o Worker
+continua com acesso somente de leitura ao repositório de código. A instalação
+do APK completo requer confirmação do Android.
 
 ## Teste
 

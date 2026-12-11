@@ -1,8 +1,8 @@
-import {PATH, assert, commitSha, digest, enc, fields, int, verifyPublishedApk} from "./policy.mjs";
+import {PATH, INTERFACE_PATH, CONTENT_PATHS, assert, commitSha, digest, enc, fields, int, verifyPublishedApk} from "./policy.mjs";
 
 const filesFor = async (db,revision) => (await db.prepare(
-  "SELECT path,sha256,size FROM release_files WHERE revision = ? ORDER BY path"
-).bind(revision).all()).results;
+  "SELECT path,sha256,size FROM release_files WHERE revision = ? AND path=? ORDER BY path"
+).bind(revision,PATH).all()).results;
 
 const releaseRow = x => ({revision:x.revision,kind:x.kind,mode:x.mode,title:x.title,notes:x.notes,
   minVersion:x.min_version,maxVersion:x.max_version,commit:x.commit_sha,createdAt:x.created_at,removedAt:x.removed_at,
@@ -44,12 +44,13 @@ export async function existingPublication(db,key) {
   return db.prepare("SELECT revision FROM releases WHERE publish_key=?").bind(key).first();
 }
 
-export async function publishContent(db,data,snapshot,actor,k=crypto.randomUUID()) {
+export async function publishContent(db,data,snapshots,actor,k=crypto.randomUUID()) {
+  assert(Array.isArray(snapshots)&&snapshots.length===data.paths.length&&snapshots.every((file,i)=>file.path===data.paths[i]),400,"Lote de recursos incompleto.");
   const statements=[
     db.prepare("INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha) VALUES (?,'content',?,?,?,?,?,?) ON CONFLICT(publish_key) DO NOTHING RETURNING revision")
       .bind(k,data.mode,data.title,data.notes,data.minVersion,data.maxVersion,data.commit),
-    db.prepare("INSERT INTO release_files(revision,path,contents,size,sha256) SELECT revision,?,?,?,? FROM releases WHERE publish_key=? ON CONFLICT(revision,path) DO NOTHING")
-      .bind(snapshot.path,snapshot.text,snapshot.size,snapshot.sha256,k),
+    ...snapshots.map(snapshot=>db.prepare("INSERT INTO release_files(revision,path,contents,size,sha256) SELECT revision,?,'',?,? FROM releases WHERE publish_key=? ON CONFLICT(revision,path) DO NOTHING")
+      .bind(snapshot.path,snapshot.size,snapshot.sha256,k)),
     audit(db,"publish",k,actor),
   ];
   const [first]=await db.batch(statements);
@@ -112,23 +113,43 @@ export async function publicList(db,before=null) {
   return {releases,latestApk:latest?publicRow(latest):null,nextBefore:all.results.length>50?releases.at(-1).revision:null};
 }
 
-export async function publicUpdate(db,version,clientRevision,expectedSigner) {
+// Latest targeted publication per resource, including a retired latest row as a tombstone.
+async function bundleFor(db,version) {
+  const rows=(await db.prepare(`WITH ranked AS (
+    SELECT r.revision,r.mode,r.title,r.notes,r.removed_at,r.commit_sha,f.path,f.sha256,f.size,
+           row_number() OVER (PARTITION BY f.path ORDER BY r.revision DESC) AS pos
+    FROM releases r JOIN release_files f ON f.revision=r.revision
+    WHERE r.kind='content' AND ? BETWEEN r.min_version AND r.max_version AND f.path IN (?,?)
+  ) SELECT revision,mode,title,notes,removed_at,commit_sha,path,sha256,size FROM ranked WHERE pos=1 ORDER BY path`)
+    .bind(version,PATH,INTERFACE_PATH).all()).results;
+  if(!rows.length)return null;
+  const latest=rows.reduce((a,b)=>a.revision>=b.revision?a:b);
+  return {revision:latest.revision,mode:latest.removed_at?"silent":latest.mode,title:latest.title,notes:latest.notes,
+    files:rows.filter(row=>!row.removed_at).map(({path,sha256,size,revision,commit_sha})=>({
+      path,sha256,size,revision,commit:commit_sha,
+      url:"https://raw.githubusercontent.com/Jonathha/free-claude-code/"+commit_sha+"/"+path
+    })),
+    withdrawn:rows.filter(row=>row.removed_at).map(({path,revision})=>({path,revision}))};
+}
+
+export async function publicUpdate(db,version,clientRevision,expectedSigner,protocol=1) {
   const [content,apk]=await Promise.all([
-    db.prepare("SELECT revision,mode,title,notes FROM releases WHERE kind='content' AND removed_at IS NULL AND ? BETWEEN min_version AND max_version ORDER BY revision DESC LIMIT 1").bind(version).first(),
+    protocol===2?bundleFor(db,version):db.prepare("SELECT r.revision,r.mode,r.title,r.notes FROM releases r WHERE r.kind='content' AND r.removed_at IS NULL AND ? BETWEEN r.min_version AND r.max_version AND EXISTS (SELECT 1 FROM release_files f WHERE f.revision=r.revision AND f.path=? AND f.contents<>'') ORDER BY r.revision DESC LIMIT 1").bind(version,PATH).first(),
     typeof expectedSigner==="string"&&/^[0-9a-f]{64}$/.test(expectedSigner)
       ? db.prepare("SELECT r.* FROM releases r JOIN built_apks b ON b.version_code=r.apk_version AND b.url=r.apk_url AND b.sha256=r.apk_sha256 AND b.size=r.apk_size AND b.commit_sha=r.commit_sha AND b.version_name=r.apk_name WHERE r.kind='apk' AND r.removed_at IS NULL AND ? BETWEEN r.min_version AND r.max_version AND r.apk_version > ? AND b.signer_sha256=? ORDER BY r.apk_version DESC,r.revision DESC LIMIT 1").bind(version,version,expectedSigner).first()
       : Promise.resolve(null),
   ]);
   const timestamp=Math.floor(Date.now()/1000);
-  return {schema:1,issuedAt:timestamp,expiresAt:timestamp+300,forVersionCode:version,
+  return {schema:protocol,issuedAt:timestamp,expiresAt:timestamp+300,forVersionCode:version,
     apk:apk?{...apkRow(apk),signerSha256:expectedSigner,title:apk.title,notes:apk.notes}:null,
-    content:content&&content.revision>=clientRevision?{...content,files:(await filesFor(db,content.revision)).map(file=>({...file,url:"/api/v1/files/"+content.revision+"/"+file.path.split("/").pop()}))}:null};
+    content:protocol===2?content:content&&content.revision>=clientRevision?{...content,files:(await filesFor(db,content.revision)).map(file=>({...file,url:"/api/v1/files/"+content.revision+"/"+file.path.split("/").pop()}))}:null};
 }
 
 export async function readFile(db,revision,name) {
-  if(name!=="home.json")return null;
-  const row=await db.prepare("SELECT f.contents,f.sha256,f.size FROM release_files f JOIN releases r ON r.revision=f.revision WHERE f.revision=? AND f.path=? AND r.removed_at IS NULL")
-    .bind(revision,PATH).first();
+  const path=CONTENT_PATHS.find(candidate=>candidate==="updates/"+name);
+  if(!path)return null;
+  const row=await db.prepare("SELECT f.contents,f.sha256,f.size FROM release_files f JOIN releases r ON r.revision=f.revision WHERE f.revision=? AND f.path=? AND f.contents<>'' AND r.removed_at IS NULL")
+    .bind(revision,path).first();
   if(row){
     const bytes=enc.encode(row.contents);
     assert(bytes.length===row.size&&await digest(bytes)===row.sha256,503,"A revisão armazenada não passou na verificação de integridade.");

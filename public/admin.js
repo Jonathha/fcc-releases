@@ -209,12 +209,18 @@ $('#filters').addEventListener('click', event => {
   renderReleaseState();
 });
 
+function requiresApk() {
+  return [...selections].some(path => !selectedEligibility.get(path));
+}
+
 function updateBuildChooser() {
   const select = $('#apk-build');
   const current = select.value || apkChoice;
   const live = new Set((releases.rows || []).filter(row => row.kind === 'apk' && !row.removedAt && row.versionCode)
     .map(row => row.versionCode));
-  const options = releases.builds.filter(build => !build.published && !live.has(build.versionCode))
+  const selectedSource = requiresApk() ? selectedCommit : '';
+  const options = releases.builds.filter(build => !build.published && !live.has(build.versionCode) &&
+    (!selectedSource || build.commit === selectedSource))
     .map(build => {
       const option = el('option', `${build.versionName} · código ${build.versionCode}`);
       option.value = String(build.versionCode);
@@ -224,7 +230,11 @@ function updateBuildChooser() {
   empty.value = '';
   select.replaceChildren(empty, ...options);
   if (options.some(option => option.value === current)) select.value = current;
-  $('#build-status').textContent = versionsNote(options.length);
+  else if (selectedSource && options.length === 1) select.value = options[0].value;
+  apkChoice = select.value;
+  $('#build-status').textContent = selectedSource && !options.length && !releases.error && releases.rows
+    ? 'Não há compilação assinada disponível para o commit ' + selectedSource.slice(0,12) + '. Compile esse commit no GitHub antes de publicar.'
+    : versionsNote(options.length);
 }
 
 function versionsNote(count) {
@@ -241,9 +251,10 @@ function renderSelection() {
   const incompatible = [...selections].filter(path => !selectedEligibility.get(path)).length;
   $('#selection-count').textContent = count ? `${count} ${count === 1 ? 'arquivo selecionado' : 'arquivos selecionados'} · ${selectedCommit.slice(0, 12)}` : 'Nenhum arquivo selecionado';
   $('#selection-warning').hidden = !incompatible;
-  $('#selection-warning').textContent = incompatible ? `${incompatible} ${incompatible === 1 ? 'arquivo não pode' : 'arquivos não podem'} ser publicados como conteúdo remoto.` : '';
+  $('#selection-warning').textContent = incompatible ? 'A seleção inclui arquivos que precisam de uma compilação assinada do mesmo commit.' : '';
   $('#clear-selection').hidden = !count;
   $('#review-selection').setAttribute('aria-disabled', String(!count));
+  updateBuildChooser();
   for (const target of [$('#selected-files'), $('#draft-files')]) {
     target.replaceChildren();
     target.hidden = target.id === 'selected-files' && !count;
@@ -252,7 +263,7 @@ function renderSelection() {
     for (const path of selections) {
       const row = el('div', '', 'picked-file');
       const info = el('div', '', 'picked-info');
-      info.append(el('code', path), el('span', selectedEligibility.get(path) ? 'Conteúdo remoto' : 'Não compatível', 'muted'));
+      info.append(el('code', path), el('span', selectedEligibility.get(path) ? 'Conteúdo remoto' : 'Requer APK', 'muted'));
       const remove = makeButton('Remover', () => {
         if (actionInFlight) return;
         selections.delete(path);
@@ -290,7 +301,13 @@ $('#clear-selection').addEventListener('click', () => {
   renderRepo();
 });
 $('#review-selection').addEventListener('click', event => {
-  if (!selections.size || actionInFlight) event.preventDefault();
+  if (!selections.size || actionInFlight) {
+    event.preventDefault();
+    return;
+  }
+  form.querySelector('input[name=kind][value="'+(requiresApk()?'apk':'content')+'"]').checked = true;
+  setKind();
+  updateBuildChooser();
 });
 
 function renderRepo() {
@@ -331,7 +348,7 @@ function renderRepo() {
     });
     row.append(choose);
     const cells = el('span', '', 'meta-pair');
-    cells.append(el('span', file.eligible ? 'Remoto' : 'Não remoto', file.eligible ? 'badge good' : 'badge neutral'));
+    cells.append(el('span', file.eligible ? 'Remoto' : 'Requer APK', file.eligible ? 'badge good' : 'badge neutral'));
     const delta = deltas.get(file.path);
     if (delta) cells.append(el('span', { added: 'Novo', modified: 'Alterado', renamed: 'Renomeado', removed: 'Removido' }[delta] || 'Alterado', 'badge neutral'));
     const slash = file.path.lastIndexOf('/');
@@ -350,7 +367,7 @@ function renderRepo() {
   if (!needle && scope === 'compatible' && !repository.files.some(file => file.eligible)) {
     const message = repository.truncated
       ? 'Nenhum arquivo compatível foi encontrado na parte consultada deste commit.'
-      : 'Este commit ainda não contém updates/home.json, o arquivo compatível com a revisão remota.';
+      : 'Este commit ainda não contém recursos compatíveis com revisão remota.';
     rows.unshift(el('p', message, 'empty repo-hint'));
   }
   if (repository.truncated) rows.push(el('p', 'O GitHub retornou uma lista parcial. Podem existir outras alterações.', 'empty'));
@@ -519,6 +536,7 @@ function formPayload() {
   if (kind === 'apk') {
     const build = releases.builds.find(item => String(item.versionCode) === data.get('build'));
     if (!build) throw new Error('Selecione uma compilação assinada.');
+    if (requiresApk() && build.commit !== selectedCommit) throw new Error('A compilação deve corresponder ao commit selecionado.');
     const maxVersion = chosenMax ?? build.versionCode - 1;
     if (minVersion >= build.versionCode || maxVersion >= build.versionCode) {
       throw new Error('Escolha versões anteriores ao código da compilação nova.');
@@ -526,7 +544,7 @@ function formPayload() {
     return { kind, commit: build.commit, paths: [], title, notes, mode: 'notice', minVersion, maxVersion, versionCode: build.versionCode };
   }
   if (!selections.size || !selectedCommit) throw new Error('Selecione os arquivos compatíveis na aba Arquivos.');
-  if ([...selections].some(path => !selectedEligibility.get(path))) throw new Error('Remova da seleção os arquivos marcados como não remotos. A revisão remota aceita somente os dados compatíveis.');
+  if ([...selections].some(path => !selectedEligibility.get(path))) throw new Error('Esta seleção precisa de um APK assinado. Escolha o tipo APK ou selecione somente recursos remotos.');
   return { kind, commit: selectedCommit, paths: [...selections], title, notes, mode: data.get('mode'), minVersion, maxVersion: chosenMax ?? 2147483647 };
 }
 
@@ -546,7 +564,7 @@ form.addEventListener('submit', async (event) => {
   const preview = [input.title, updateBadge(input), versions, `Commit ${input.commit.slice(0, 12)}`, ...input.paths, input.notes].join('\n');
   if (!await confirm({
     title: 'Publicar atualização?',
-    explanation: 'A revisão passa a ser oferecida ao grupo de versões selecionado.',
+    explanation: input.kind === 'apk' ? 'O APK completo deste commit será oferecido ao grupo de versões selecionado. A instalação depende da confirmação do Android.' : 'A revisão passa a ser oferecida ao grupo de versões selecionado.',
     preview,
     verb: 'Publicar agora',
   }) || actionInFlight) return;
