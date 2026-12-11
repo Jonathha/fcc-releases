@@ -125,7 +125,8 @@ async function bundleFor(db,version) {
   if(!rows.length)return null;
   const latest=rows.reduce((a,b)=>a.revision>=b.revision?a:b);
   return {revision:latest.revision,mode:latest.removed_at?"silent":latest.mode,title:latest.title,notes:latest.notes,
-    files:rows.filter(row=>!row.removed_at).map(({path,sha256,size,revision})=>({path,sha256,size,revision,url:"/api/v1/files/"+revision+"/"+path.split("/").pop()}))};
+    files:rows.filter(row=>!row.removed_at).map(({path,sha256,size,revision})=>({path,sha256,size,revision,url:"/api/v1/files/"+revision+"/"+path.split("/").pop()})),
+    withdrawn:rows.filter(row=>row.removed_at).map(({path,revision})=>({path,revision}))};
 }
 
 export async function publicUpdate(db,version,clientRevision,expectedSigner,protocol=1) {
