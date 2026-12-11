@@ -9,6 +9,7 @@ import {base64url,dec,digest,enc,from64,parseData} from "./policy.mjs";
 const SHA="a".repeat(40), TREE="b".repeat(40), SIGNER="c".repeat(64);
 const ADMIN="owner@example.test", TEAM="https://fcc-test.cloudflareaccess.com", AUD="test-fcc-releases-admin", SITE="https://fcc-releases.example.test";
 const JSON_BYTES=enc.encode(JSON.stringify({schema:1,title:"Bem-vindo!",message:"Um aviso de teste.",tone:"info"}));
+const INTERFACE_BYTES=enc.encode('{"schema":1,"welcome":"Olá","spacingDp":20}');
 const CI_TOKEN="test-token-for-isolated-deployment-only";
 const migration=["0001_releases.sql","0002_admin_sessions.sql","0003_admin_accounts.sql","0004_github_connection.sql","0005_security_limits.sql"].map(x=>
   readFileSync(new URL("../migrations/"+x,import.meta.url),"utf8")).join("\n");
@@ -57,7 +58,7 @@ const fixture=(opts={})=>{
     if(u.pathname.endsWith("/git/trees/"+TREE))return Response.json({tree:[{path:"updates/home.json",type:"blob"},{path:"app/Plain.kt",type:"blob"}],truncated:false});
     if(u.pathname.endsWith("/contents/updates/interface.json")){
       assert.equal(u.search,"?ref="+SHA);
-      const data=opts.interfaceBytes??enc.encode('{"schema":1,"welcome":"Olá","spacingDp":20}');
+      const data=opts.interfaceBytes??INTERFACE_BYTES;
       return Response.json({type:"file",path:"updates/interface.json",encoding:"base64",content:Buffer.from(data).toString("base64"),size:data.length});
     }
     if(u.pathname.endsWith("/contents/updates/home.json")){
