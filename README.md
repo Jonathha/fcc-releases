@@ -125,6 +125,12 @@ usar os bytes. Informe a maior revisão vista, inclusive após remoção. No pro
 Use `protocol=2` para receber o estado completo por recurso, com as marcas de
 retirada; o cliente v2 verifica a monotonicidade de cada origem de recurso.
 
+Ao selecionar arquivos não compatíveis com recursos remotos, o painel
+encaminha a revisão para o fluxo de APK e filtra compilações registradas pelo
+commit selecionado. A compilação é iniciada separadamente no GitHub; o Worker
+continua com acesso somente de leitura ao repositório de código. A instalação
+do APK completo requer confirmação do Android.
+
 ## Teste
 
 `npm test` (Node 22.13+ com `node:sqlite`). Executa migração e consultas SQL em
