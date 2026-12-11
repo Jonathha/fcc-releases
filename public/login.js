@@ -9,6 +9,12 @@ const errorBox = document.querySelector('#login-error');
 const email = document.querySelector('#login-email');
 let pending = false;
 
+api('/api/admin/session').then(() => {
+  if (!pending) window.location.replace('/admin/');
+}).catch(() => {
+  // Sem sessão ativa, o formulário continua disponível.
+});
+
 toggle.addEventListener('change', () => {
   input.type = toggle.checked ? 'text' : 'password';
 });

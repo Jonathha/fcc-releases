@@ -41,9 +41,7 @@
          <label>Compilação assinada<select name="versionCode" id="apk-build" required><option value="">Consultando compilações…</option></select></label>
          <label>Link direto do APK<input name="url" id="apk-url" type="url" required maxlength="2048" autocomplete="url" placeholder="https://arquivos.exemplo.com/free-claude-code.apk" aria-describedby="apk-link-help"></label>
          <p id="apk-link-help" class="hint">Use qualquer hospedagem HTTPS que entregue o APK direto e sem pedir login. O celular baixa e verifica o arquivo; o site não faz o download.</p>
-         <button type="button" class="button secondary" id="verify-apk" disabled>Conferir link</button>
-         <p id="apk-status" class="hint" aria-live="polite">Confira o link e a compilação antes de publicar.</p>
-         <div id="apk-summary" class="picked-list" hidden></div>
+         <p id="apk-status" class="hint" aria-live="polite"></p>
        </section>
        <section class="card stack" aria-labelledby="details-title"><h2 id="details-title">Detalhes da oferta</h2>
          <label>Título<input name="title" required maxlength="100" placeholder="Ex.: Melhorias e correções"></label>

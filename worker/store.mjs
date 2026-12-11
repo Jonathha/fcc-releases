@@ -97,7 +97,7 @@ export async function previewDirectApk(db, raw, expectedSigner, origin) {
 export async function publishDirectApk(db, raw, actor, expectedSigner, origin) {
   const { row, url } = await directBuild(db, raw, expectedSigner, origin);
   const version = row.version_code;
-  assert(raw.sha256 === row.sha256, 409, "A compilação mudou. Confira o link novamente.");
+  assert(raw.sha256 === row.sha256, 409, "A compilação mudou. Recarregue o painel.");
   const data = releaseFields({ ...raw, maxVersion: raw.maxVersion ?? version - 1 });
   assert(data.maxVersion < version, 400, "O APK novo deve ter número interno maior do que cada versão alvo.");
   const key = await publicationKey({ ...data, kind: "apk-direct", version, url, sha256: row.sha256 }, actor, raw.requestId);

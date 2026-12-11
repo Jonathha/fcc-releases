@@ -166,7 +166,7 @@ test("direct APK offers do not fetch the source or use R2 and preserve legacy cl
   const {request, objects, calls}=fixture();
   const build={delivery:"direct",versionCode:NEXT_VERSION,versionName:"1.2",sha256:APK_HASH,
     size:APK.length,signerSha256:SIGNER,commit:COMMIT};
-  const source="https://releases.downloads-fcc.org/assets/fcc.apk?download=1";
+  const source="https://releases.downloads-fcc.org:8080/assets/fcc?download=1#apk";
   const signed=await proof(build);
   assert.equal((await request("/api/internal/apk/proof",{method:"POST",body:{
     ...signed,payload:base64url(enc.encode(JSON.stringify({...build,sha256:"0".repeat(64)})))}})).status,401);
@@ -176,9 +176,6 @@ test("direct APK offers do not fetch the source or use R2 and preserve legacy cl
   const builds=await (await request("/api/admin/apk/builds",{auth:true})).json();
   assert.equal(builds.builds[0].versionCode,NEXT_VERSION);
   const input={delivery:"direct",url:source,versionCode:NEXT_VERSION};
-  const preview=await request("/api/admin/apk/preview",{auth:true,method:"POST",body:input});
-  assert.equal(preview.status,200);
-  assert.equal((await preview.json()).host,"releases.downloads-fcc.org");
   const wrong=await request("/api/admin/releases",{auth:true,method:"POST",body:{...input,kind:"apk",title:"APK",minVersion:120,sha256:"0".repeat(64)}});
   assert.equal(wrong.status,409);
   const publication={...input,kind:"apk",title:"APK",minVersion:120,sha256:APK_HASH,
@@ -203,8 +200,7 @@ test("direct sources reject unsafe links and unregistered packages before offeri
   const {request}=fixture();
   const urls=["http://downloads-fcc.org/app.apk","https://127.1/app.apk","https://[::1]/app.apk",
     "https://foo.local/app.apk","https://files.home.arpa/app.apk",
-    "https://a:b@downloads-fcc.org/app.apk","https://downloads-fcc.org:8080/app.apk",
-    "https://downloads-fcc.org/app.apk#section",SITE+"/another-endpoint"];
+    "https://a:b@downloads-fcc.org/app.apk",SITE+"/another-endpoint"];
   for(const url of urls){
     const result=await request("/api/admin/apk/preview",{auth:true,method:"POST",body:{delivery:"direct",versionCode:NEXT_VERSION,url}});
     assert.equal(result.status,400,url);

@@ -29,7 +29,7 @@ privado com `node worker/generate-admin.mjs generate /CAMINHO/PRIVADO/senha
 `admin_accounts`. A senha nunca deve ir para o repositório, logs ou mensagens.
 
 O login permite cinco tentativas por minuto por IP e limita globalmente as
-tentativas em D1. As sessões duram até oito horas. Alterar a conta invalida as
+tentativas em D1. As sessões duram até 30 dias. Alterar a conta invalida as
 sessões existentes.
 
 ### Cloudflare Access
@@ -47,7 +47,7 @@ expiração e e-mail do token. Sem configuração, o painel falha fechado.
    chave pública fixada. O registro não publica nada.
 3. Hospede o APK exato em qualquer serviço que forneça um link HTTPS direto,
    estável e sem login. O painel não baixa o arquivo para testar o link.
-4. No painel, escolha a compilação e cole o link. Confira, informe o título,
+4. No painel, escolha a compilação e cole o link. Informe o título,
    as notas e a menor versão compatível e confirme a publicação.
 
 O site entrega um manifesto assinado com a URL e os dados da compilação

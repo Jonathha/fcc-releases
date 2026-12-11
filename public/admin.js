@@ -5,12 +5,11 @@ const form = $('#draft-form');
 const dialog = $('#confirm-dialog');
 const notice = $('#dashboard-notice');
 const submit = $('#save-draft');
-const verify = $('#verify-apk');
 const apkUrl = $('#apk-url');
 const apkBuild = $('#apk-build');
 const pages = [...document.querySelectorAll('.panel')];
 const nav = [...document.querySelectorAll('[data-page]')];
-const state = { rows: [], nextBefore: null, filter: 'all', preview: null, checking: false, checkId: 0, busy: false, authorized: false };
+const state = { rows: [], nextBefore: null, filter: 'all', builds: [], busy: false, authorized: false };
 
 function feedback(message, error = false) {
   notice.textContent = message;
@@ -153,20 +152,16 @@ async function removeRelease(row) {
   }
 }
 
-function resetPreview() {
-  state.checkId += 1;
-  state.preview = null;
-  state.checking = false;
-  submit.disabled = true;
-  verify.disabled = !apkBuild.value || state.busy;
-  $('#apk-summary').hidden = true;
-  $('#apk-status').textContent = 'Confira o link e a compilação antes de publicar.';
+function updateSubmit() {
+  submit.disabled = state.busy || !apkBuild.value || !apkUrl.value.trim();
 }
 
 async function loadBuilds() {
   try {
     const { builds } = await api('/api/admin/apk/builds');
     if (!Array.isArray(builds)) throw new Error('Não foi possível consultar as compilações.');
+    state.builds = builds;
+    $('#apk-status').textContent = '';
     const current = apkBuild.value;
     const selected = builds.find(build => String(build.versionCode) === current) ??
       (builds.length === 1 ? builds[0] : null);
@@ -179,56 +174,19 @@ async function loadBuilds() {
     }
     apkBuild.value = selected ? String(selected.versionCode) : '';
     apkBuild.disabled = builds.length === 0;
-    resetPreview();
+    updateSubmit();
     if (!builds.length) $('#apk-status').textContent = 'Cadastre a próxima compilação assinada antes de publicar.';
   } catch (error) {
     apkBuild.replaceChildren(el('option', 'Compilações indisponíveis'));
     apkBuild.options[0].value = '';
     apkBuild.disabled = true;
-    verify.disabled = true;
+    updateSubmit();
     if (!goToLogin(error)) $('#apk-status').textContent = error.message;
   }
 }
 
-async function verifyApk() {
-  if (state.busy || state.checking || !apkBuild.reportValidity() || !apkUrl.reportValidity()) return;
-  const url = apkUrl.value.trim();
-  const versionCode = Number(apkBuild.value);
-  const checkId = ++state.checkId;
-  state.checking = true;
-  verify.disabled = true;
-  $('#apk-status').textContent = 'Conferindo o link e a compilação…';
-  $('#apk-summary').hidden = true;
-  state.preview = null;
-  submit.disabled = true;
-  try {
-    const preview = await api('/api/admin/apk/preview', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ delivery: 'direct', url, versionCode }),
-    });
-    if (checkId !== state.checkId) return;
-    state.preview = { ...preview, url };
-    $('#apk-status').textContent = 'Link e compilação prontos. O app confere o arquivo no download.';
-    $('#apk-summary').replaceChildren(
-      el('p', `Hospedagem: ${preview.host}`),
-      el('p', `Versão ${preview.versionName} · código ${preview.versionCode}`),
-      el('p', `SHA-256 ${preview.sha256}`),
-    );
-    $('#apk-summary').hidden = false;
-    submit.disabled = false;
-  } catch (error) {
-    if (checkId === state.checkId && !goToLogin(error)) $('#apk-status').textContent = error.message;
-  } finally {
-    if (checkId === state.checkId) {
-      state.checking = false;
-      verify.disabled = !apkBuild.value;
-    }
-  }
-}
-
-verify.addEventListener('click', verifyApk);
-apkUrl.addEventListener('input', resetPreview);
-apkBuild.addEventListener('change', resetPreview);
+apkUrl.addEventListener('input', updateSubmit);
+apkBuild.addEventListener('change', updateSubmit);
 
 async function publicationRequest(data) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)));
@@ -248,25 +206,25 @@ form.addEventListener('submit', async event => {
   const title = String(data.get('title') ?? '').trim();
   const notes = String(data.get('notes') ?? '').trim();
   const minVersion = Number(data.get('minVersion'));
-  const apk = state.preview;
-  if (!apk || apk.url !== $('#apk-url').value.trim()) return draftError('Valide o link do APK antes de publicar.');
+  const apk = state.builds.find(build => build.versionCode === Number(apkBuild.value));
+  if (!apk) return draftError('Escolha uma compilação.');
+  const url = apkUrl.value.trim();
   if (!title) return draftError('Preencha o título.');
   if (!Number.isSafeInteger(minVersion) || minVersion < 1 || minVersion >= apk.versionCode) {
     return draftError('A versão inicial precisa ser anterior ao código do APK novo.');
   }
   const maxVersion = apk.versionCode - 1;
-  const requestData = { kind: 'apk', delivery: 'direct', url: apk.url, versionCode: apk.versionCode, sha256: apk.sha256, title, notes, minVersion, maxVersion };
+  const requestData = { kind: 'apk', delivery: 'direct', url, versionCode: apk.versionCode, sha256: apk.sha256, title, notes, minVersion, maxVersion };
   if (!await confirmPublish({
     title: 'Publicar atualização por APK?',
     message: 'O site vai informar o link ao aplicativo. A versão do app precisa ter suporte a links diretos.',
-    preview: `${title}\nVersão ${apk.versionName} · código ${apk.versionCode}\nCompatível com versões ${minVersion} a ${maxVersion}\nHospedagem: ${apk.host}`,
+    preview: `${title}\nVersão ${apk.versionName} · código ${apk.versionCode}\nCompatível com versões ${minVersion} a ${maxVersion}\nLink: ${url}`,
     action: 'Publicar APK',
   })) return;
 
   state.busy = true;
   apkUrl.readOnly = true;
   apkBuild.disabled = true;
-  verify.disabled = true;
   submit.disabled = true;
   submit.textContent = 'Publicando…';
   try {
@@ -278,7 +236,7 @@ form.addEventListener('submit', async event => {
     try { sessionStorage.removeItem(request.key); } catch {}
     if (!Number.isInteger(result.revision)) throw new Error('Não foi possível confirmar a publicação. Confira o histórico antes de tentar de novo.');
     form.reset();
-    resetPreview();
+    updateSubmit();
     feedback(`Atualização ${result.revision} publicada.`);
     location.hash = 'atualizacoes';
     await Promise.all([loadReleases(), loadBuilds()]);
@@ -288,9 +246,8 @@ form.addEventListener('submit', async event => {
     state.busy = false;
     apkUrl.readOnly = false;
     apkBuild.disabled = apkBuild.options.length < 2;
-    verify.disabled = !apkBuild.value;
     submit.textContent = 'Revisar publicação';
-    submit.disabled = !state.preview;
+    updateSubmit();
   }
 });
 

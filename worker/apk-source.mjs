@@ -7,7 +7,7 @@ export function apkSource(value, siteOrigin) {
   let url;
   try { url = new URL(raw); } catch { throw new HttpError(400, "Link do APK inválido."); }
   const host = url.hostname;
-  assert(url.protocol === "https:" && !url.port && !url.username && !url.password && !url.hash &&
+  assert(url.protocol === "https:" && !url.username && !url.password &&
     url.href.length <= 2048 && url.origin !== siteOrigin &&
     /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/.test(host) &&
     !/(?:^|\.)(?:localhost|local|internal|lan|home|test|invalid|example|onion)$/.test(host) &&

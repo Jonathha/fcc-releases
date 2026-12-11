@@ -3,7 +3,7 @@ import {assert,base64url,digest,enc,from64} from "./policy.mjs";
 export const ITERATIONS=12_000;
 export const STRONG_ITERATIONS=600_000;
 export const COOKIE="__Host-fcc_session";
-export const SESSION_SECONDS=8*60*60;
+export const SESSION_SECONDS=30*24*60*60;
 
 // The password is randomly generated from at least 128 bits, not user-chosen.
 // Keep existing high-entropy verifiers compatible; stronger verifiers are opt-in
@@ -32,7 +32,7 @@ async function passwordAccount(env){
 }
 const nowSec=()=>Math.floor(Date.now()/1000);
 const tokenHash=token=>digest(enc.encode(token));
-const cookieStr=(value,max)=>COOKIE+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+max;
+const cookieStr=(value,max)=>COOKIE+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age="+max;
 const readCookie=req=>{
   const raw=req.headers.get("Cookie");
   if(!raw||raw.length>8192)return null;
