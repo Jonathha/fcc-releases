@@ -53,10 +53,13 @@ export async function dispatch(env, body, fetcher) {
   assert(lock,409,"Já existe uma solicitação para este código. Atualize a lista.");
   const result = await fetcher(repo+"/actions/workflows/git-runtime.yml/dispatches",{
     method:"POST",headers:headers(token),redirect:"error",
-    body:JSON.stringify({ref:"main",inputs:{build_release:true,release_version_code:code,release_version_name:name}})});
+    body:JSON.stringify({ref:"main",inputs:{build_release:"true",release_version_code:String(code),release_version_name:name}})});
   if (!result.ok) {
     await db.prepare("DELETE FROM jobs WHERE code=? AND run IS NULL").bind(code).all();
-    throw new HttpError(502,"O GitHub recusou a compilação (HTTP "+result.status+").");
+    const github = result.status===422 ? await result.json().catch(()=>null) : null;
+    const detail = typeof github?.message==="string"
+      ? github.message.split(token).join("[oculto]").replace(/\s+/g," ").trim().slice(0,240) : "";
+    throw new HttpError(502,"O GitHub recusou a compilação (HTTP "+result.status+")."+(detail ? " "+detail : ""));
   }
   const id = result.status === 204 ? null : (await result.json()).workflow_run_id;
   if (id) await db.prepare("UPDATE jobs SET run=? WHERE code=?").bind(String(id),code).all();
