@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
@@ -21,10 +22,21 @@ const migrations = names.map(name=>{
   }
   return {name,hash:createHash('sha256').update(raw).digest('hex'),sql};
 });
-const commit=process.env.WORKERS_CI_COMMIT_SHA??null;
-const build=process.env.WORKERS_CI_BUILD_UUID??null;
-if (commit && (!/^[a-f0-9]{40}$/.test(commit) || !build || !/^[a-zA-Z0-9-]{8,80}$/.test(build))) {
-  throw Error('A Cloudflare não informou a identidade da compilação.');
+const build=process.env.WORKERS_CI_BUILD_UUID||null;
+const advertised=process.env.WORKERS_CI_COMMIT_SHA||null;
+const revision=/^[a-f0-9]{40}$/;
+let commit=null;
+if (build || advertised || process.env.WORKERS_CI === '1') {
+  if (!build || !/^[a-zA-Z0-9-]{8,80}$/.test(build)) {
+    throw Error('A Cloudflare não informou o identificador do build.');
+  }
+  // Gatilhos por branch podem não anunciar um SHA. Use o commit efetivamente baixado.
+  commit=execFileSync('git',['rev-parse','--verify','HEAD'],{
+    cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8'
+  }).trim();
+  if(!revision.test(commit) || (revision.test(advertised??'') && advertised!==commit)) {
+    throw Error('O commit baixado não corresponde à revisão da compilação.');
+  }
 }
 writeFileSync(fileURLToPath(new URL('../worker/site-build.mjs',import.meta.url)),
   'export const siteBuild = '+JSON.stringify({commit,build,migrations})+';\n');
