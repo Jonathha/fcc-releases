@@ -433,16 +433,17 @@ function renderSite(data) {
   badge.className = 'badge ' + (data.configured && equal && !waiting ? 'good' : 'neutral');
   $('#site-d1').textContent = data.applied === undefined ? 'Não verificado' : data.applied +
     (data.applied === 1 ? ' migração do site aplicada' : ' migrações do site aplicadas');
-  deploy.textContent = equal ? 'Reimplantar site' : 'Implantar site';
-  deploy.disabled = checkingSite || requestingSite || !data.configured || !data.latest || waiting;
+  deploy.textContent = equal ? 'Reimplantar site' : data.latest ? 'Implantar site' : 'Implantar a main';
+  deploy.disabled = checkingSite || requestingSite || !data.configured || waiting;
   if (!data.configured) status.textContent = 'O Worker precisa de um Deploy Hook da main.';
   else if (waiting) status.textContent = 'Aguarde a Cloudflare terminar. Esta aba confere o resultado automaticamente.';
-  else if (data.deploy?.state === 'deployed') status.textContent = data.deployed === data.deploy.target
+  else if (data.deploy?.state === 'deployed') status.textContent = !data.deploy.target || data.deployed === data.deploy.target
     ? 'Implantação confirmada. Migrações do D1 conferidas.'
     : 'A Cloudflare implantou outra revisão. Confira o commit em produção.';
+  else if (data.deploy?.state === 'superseded') status.textContent = 'O último pedido foi confirmado. Há uma implantação mais recente em produção.';
   else if (data.deploy?.state === 'failed') status.textContent = 'O último pedido foi recusado pela Cloudflare.';
   else if (data.deploy?.state === 'not_confirmed') status.textContent = 'Deploy não confirmado. Confira o histórico na Cloudflare antes de repetir.';
-  else status.textContent = '';
+  else status.textContent = data.latest ? '' : 'A comparação está indisponível. A Cloudflare ainda pode implantar a main.';
 }
 async function loadSite(fresh = false) {
   if (!state.authorized || checkingSite || requestingSite) return;
@@ -454,7 +455,11 @@ async function loadSite(fresh = false) {
     renderSite(siteData);
   } catch (error) {
     siteData = null;
-    if (!goToLogin(error)) $('#site-status').textContent = error.message;
+    if (!goToLogin(error)) {
+      $('#site-badge').textContent = 'Consulta indisponível';
+      $('#site-badge').className = 'badge neutral';
+      $('#site-status').textContent = error.message;
+    }
   } finally {
     checkingSite = false;
     $('#site-check').disabled = false;
@@ -462,7 +467,7 @@ async function loadSite(fresh = false) {
 }
 $('#site-check').addEventListener('click', () => loadSite(true));
 $('#site-deploy').addEventListener('click', async () => {
-  if (!siteData?.latest || $('#site-deploy').disabled || requestingSite) return;
+  if (!siteData?.configured || $('#site-deploy').disabled || requestingSite) return;
   requestingSite = true;
   $('#site-check').disabled = $('#site-deploy').disabled = true;
   $('#site-status').textContent = 'Solicitando à Cloudflare…';
@@ -471,7 +476,11 @@ $('#site-deploy').addEventListener('click', async () => {
     requestingSite = false;
     await loadSite();
   } catch (error) {
-    if (!goToLogin(error)) $('#site-status').textContent = error.message;
+    if (!goToLogin(error)) {
+      requestingSite = false;
+      await loadSite();
+      $('#site-status').textContent = error.message;
+    }
   } finally {
     requestingSite = false;
     $('#site-check').disabled = false;

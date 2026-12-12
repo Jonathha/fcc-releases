@@ -81,7 +81,8 @@ executa a compilação Android nem publica APKs.
 Use o comando normal `wrangler deploy` no Workers Builds. Ele inclui
 automaticamente o commit, a identidade da compilação e as migrações de
 `migrations/site/` no Worker. A aba confirma a implantação pelo identificador
-do build, não pela resposta inicial do gatilho. O D1 aplica cada migração
+do build solicitado, não pela resposta inicial do gatilho. Se a consulta ao
+GitHub estiver indisponível, o gatilho ainda pode implantar a main. O D1 aplica cada migração
 do site ao abrir ou acompanhar essa aba após o deploy, com registro do
 hash e aplicação em transação. Se a aba for fechada, a sincronização
 acontece na próxima visita a ela.

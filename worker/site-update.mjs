@@ -2,7 +2,8 @@ import {assert,HttpError} from "./policy.mjs";
 import {siteBuild} from "./site-build.mjs";
 
 const revision=/^[a-f0-9]{40}$/;
-const repo="https://api.github.com/repos/Jonathha/fcc-releases/commits/main";
+const repo="https://api.github.com/repos/Jonathha/fcc-releases/git/ref/heads/main";
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const hooks=/^\/client\/v4\/workers\/builds\/deploy_hooks\/[A-Za-z0-9_-]{20,180}$/;
 const lease=900;
 let cachedHead;
@@ -22,8 +23,9 @@ async function mainHead(fetcher,fresh=false) {
     const response=await fetcher(repo,{headers:{"User-Agent":"FCC-Releases","Accept":"application/vnd.github+json"},
       redirect:"error",signal:AbortSignal.timeout(7000)});
     if(!response.ok)return null;
-    const {sha}=await response.json();
-    if(typeof sha!=="string"||!revision.test(sha))return null;
+    const {ref,object}=await response.json();
+    const sha=object?.sha;
+    if(ref!=="refs/heads/main"||typeof sha!=="string"||!revision.test(sha))return null;
     cachedHead={commit:sha,expires:Date.now()+90000};
     return sha;
   } catch {return null;}
@@ -65,7 +67,7 @@ function initialize(db,build) {
 }
 
 async function loadRequest(db){
-  return db.prepare("SELECT nonce,target,base_build,state,requested_at FROM site_deploy_request WHERE id=1").first();
+  return db.prepare("SELECT nonce,target,expected_build,confirmed_at,state,requested_at FROM site_deploy_request WHERE id=1").first();
 }
 
 export async function siteUpdateStatus(env,fetcher,build=siteBuild,fresh=false){
@@ -76,10 +78,13 @@ export async function siteUpdateStatus(env,fetcher,build=siteBuild,fresh=false){
   const row=await loadRequest(env.DB);
   let deploy;
   if(row){
-    const changed=build.build!==row.base_build;
-    const state=changed?"deployed":row.state==="failed"?"failed":
+    const matched=row.expected_build===build.build;
+    if(matched&&!row.confirmed_at){
+      await env.DB.prepare("UPDATE site_deploy_request SET confirmed_at=unixepoch() WHERE nonce=?").bind(row.nonce).run();
+    }
+    const state=matched?"deployed":row.confirmed_at?"superseded":row.state==="failed"?"failed":
       row.requested_at+lease<=Math.floor(Date.now()/1000)?"not_confirmed":"waiting";
-    deploy={state,target:row.target,requestedAt:row.requested_at};
+    deploy={state,target:row.target||null,requestedAt:row.requested_at};
   }
   return {configured,latest,deployed:build.commit,build:build.build,applied:appliedCount,deploy};
 }
@@ -87,20 +92,25 @@ export async function siteUpdateStatus(env,fetcher,build=siteBuild,fresh=false){
 export async function requestSiteUpdate(env,body,fetcher,build=siteBuild){
   const hook=hookUrl(env.FCC_SITE_DEPLOY_HOOK);
   assert(hook&&build.build&&build.commit,503,"O gatilho de atualização do site não está configurado.");
-  assert(typeof body?.commit==="string"&&revision.test(body.commit),400,"Confira a versão do GitHub primeiro.");
-  const latest=await mainHead(fetcher,true);
-  assert(latest,503,"Não foi possível conferir a main no GitHub.");
-  assert(latest===body.commit,409,"A main mudou. Confira a nova revisão antes de implantar.");
+  const target=body?.commit;
+  assert(target===null||(typeof target==="string"&&revision.test(target)),400,"Confira a versão do GitHub primeiro.");
+  if(target!==null){
+    const latest=await mainHead(fetcher,true);
+    assert(latest,503,"Não foi possível conferir a main no GitHub. Verifique a versão novamente.");
+    assert(latest===target,409,"A main mudou. Confira a nova revisão antes de implantar.");
+  }
   await initialize(env.DB,build);
   const nonce=crypto.randomUUID();
   const lock=await env.DB.prepare(`INSERT INTO site_deploy_request(id,nonce,target,base_build,state,requested_at)
     VALUES (1,?,?,?,'waiting',unixepoch())
     ON CONFLICT(id) DO UPDATE SET nonce=excluded.nonce,target=excluded.target,base_build=excluded.base_build,
-      state=excluded.state,requested_at=excluded.requested_at WHERE site_deploy_request.state='failed'
-       OR site_deploy_request.base_build<>excluded.base_build OR site_deploy_request.requested_at<=unixepoch()-?
-    RETURNING id`).bind(nonce,latest,build.build,lease).first();
+      state=excluded.state,requested_at=excluded.requested_at,expected_build=NULL,confirmed_at=NULL
+    WHERE site_deploy_request.state='failed' OR site_deploy_request.confirmed_at IS NOT NULL
+       OR site_deploy_request.expected_build=excluded.base_build
+       OR site_deploy_request.requested_at<=unixepoch()-?
+    RETURNING id`).bind(nonce,target??"",build.build,lease).first();
   assert(lock,409,"Já existe um deploy solicitado. Acompanhe o status nesta aba.");
-  const set=state=>env.DB.prepare("UPDATE site_deploy_request SET state=? WHERE nonce=?").bind(state,nonce).run();
+  const set=(state,expected=null)=>env.DB.prepare("UPDATE site_deploy_request SET state=?,expected_build=? WHERE nonce=?").bind(state,expected,nonce).run();
   let response;
   try {
     response=await fetcher(hook.toString(),{method:"POST",redirect:"error",signal:AbortSignal.timeout(12000)});
@@ -116,6 +126,8 @@ export async function requestSiteUpdate(env,body,fetcher,build=siteBuild){
     await set("failed");
     throw new HttpError(502,"A Cloudflare não aceitou iniciar o deploy.");
   }
-  await set("sent");
-  return {requested:true,target:latest};
+  const expected=receipt?.result?.build_uuid;
+  assert(typeof expected==="string"&&uuid.test(expected),503,"A Cloudflare não informou o código do deploy. Confira o histórico antes de repetir.");
+  await set("sent",expected);
+  return {requested:true,target};
 }

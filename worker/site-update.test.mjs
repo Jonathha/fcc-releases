@@ -6,11 +6,15 @@ import {migrateSite,requestSiteUpdate,siteUpdateStatus} from "./site-update.mjs"
 const first={name:"0001_site_deployments.sql",hash:"a".repeat(64),sql:`CREATE TABLE IF NOT EXISTS site_deploy_request (
  id INTEGER PRIMARY KEY, nonce TEXT NOT NULL, target TEXT NOT NULL, base_build TEXT NOT NULL,
  state TEXT NOT NULL, requested_at INTEGER NOT NULL)`};
-const add={name:"0002_add_label.sql",hash:"b".repeat(64),sql:"ALTER TABLE site_deploy_request ADD COLUMN label TEXT"};
+const add={name:"0004_add_label.sql",hash:"b".repeat(64),sql:"ALTER TABLE site_deploy_request ADD COLUMN label TEXT"};
 const before="a".repeat(40), after="b".repeat(40);
 const hook="https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/aaaaaa-bbbbbb-cccccc-dddddd";
 const build={build:"build-before",commit:before,migrations:[first]};
-const next={build:"build-after",commit:after,migrations:[first,add]};
+const expected={name:"0002_deploy_build_identity.sql",hash:"d".repeat(64),sql:"ALTER TABLE site_deploy_request ADD COLUMN expected_build TEXT"};
+const confirmed={name:"0003_deploy_confirmed_at.sql",hash:"e".repeat(64),sql:"ALTER TABLE site_deploy_request ADD COLUMN confirmed_at INTEGER"};
+const requested="a1b2c3d4-e5f6-7890-abcd-ef1234567890";
+build.migrations.push(expected,confirmed);
+const next={build:requested,commit:after,migrations:[first,expected,confirmed,add]};
 
 function database(){
  const sqlite=new DatabaseSync(":memory:");
@@ -37,7 +41,7 @@ function database(){
  };
  return {db,sqlite};
 }
-function gateway({head=after,refuse=false,uncertain=false}={}){
+function gateway({head=after,refuse=false,uncertain=false,omitId=false}={}){
  let posts=0;
  const send=async(url,options={})=>{
   if(url===hook){
@@ -45,11 +49,11 @@ function gateway({head=after,refuse=false,uncertain=false}={}){
    assert.equal(options.redirect,"error");
    posts++;
    if(uncertain)throw Error("network unavailable");
-   return Response.json({success:!refuse},{status:refuse?403:200});
+   return Response.json({success:!refuse,...(!omitId&&{result:{build_uuid:requested}})},{status:refuse?403:200});
   }
-  assert.equal(url,"https://api.github.com/repos/Jonathha/fcc-releases/commits/main");
+  assert.equal(url,"https://api.github.com/repos/Jonathha/fcc-releases/git/ref/heads/main");
   assert.equal(options.method,undefined);
-  return Response.json({sha:head});
+  return head ? Response.json({ref:"refs/heads/main",object:{sha:head}}) : new Response(null,{status:429});
  };
  return {send,posts:()=>posts};
 }
@@ -77,10 +81,14 @@ test("only approved repository revision triggers deploy and build identity confi
  assert.equal((await siteUpdateStatus(env,gh.send,build)).deploy.state,"waiting");
  await assert.rejects(requestSiteUpdate(env,{commit:after},gh.send,build),e=>e.status===409);
  assert.equal(gh.posts(),1);
+ const unrelated={...next,build:"other-build"};
+ assert.equal((await siteUpdateStatus(env,gh.send,unrelated)).deploy.state,"waiting");
+ await assert.rejects(requestSiteUpdate(env,{commit:after},gh.send,unrelated),e=>e.status===409);
  const result=await siteUpdateStatus(env,gh.send,next);
  assert.equal(result.deploy.state,"deployed");
  assert.equal(result.deployed,after);
- assert.equal(result.applied,2);
+ assert.equal(result.applied,4);
+ assert.equal((await siteUpdateStatus(env,gh.send,unrelated)).deploy.state,"superseded");
 });
 test("invalid hook, definite refusal, and unknown submission are handled safely",async()=>{
  const {db}=database(), env={DB:db,FCC_SITE_DEPLOY_HOOK:hook}, gh=gateway({refuse:true});
@@ -93,4 +101,18 @@ test("invalid hook, definite refusal, and unknown submission are handled safely"
  assert.equal((await siteUpdateStatus(env,gh.send,build)).deploy.state,"waiting");
  await assert.rejects(requestSiteUpdate(env,{commit:after},gh.send,build),e=>e.status===409);
  assert.equal(delay.posts(),1);
+});
+
+test("an unavailable GitHub comparison does not block the fixed main hook",async()=>{
+ const {db}=database(), env={DB:db,FCC_SITE_DEPLOY_HOOK:hook}, gh=gateway({head:null});
+ assert.equal((await siteUpdateStatus(env,gh.send,build,true)).latest,null);
+ await assert.rejects(requestSiteUpdate(env,{commit:after},gh.send,build),e=>e.status===503);
+ assert.equal(gh.posts(),0);
+ assert.deepEqual(await requestSiteUpdate(env,{commit:null},gh.send,build),{requested:true,target:null});
+ assert.equal((await siteUpdateStatus(env,gh.send,next,true)).deploy.state,"deployed");
+});
+test("missing receipt ID cannot confirm an unrelated deployment",async()=>{
+ const {db}=database(), env={DB:db,FCC_SITE_DEPLOY_HOOK:hook}, gh=gateway({omitId:true});
+ await assert.rejects(requestSiteUpdate(env,{commit:null},gh.send,build),e=>e.status===503);
+ assert.equal((await siteUpdateStatus(env,gh.send,next)).deploy.state,"waiting");
 });

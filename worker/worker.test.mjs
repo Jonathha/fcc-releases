@@ -209,3 +209,12 @@ test("direct sources reject unsafe links and unregistered packages before offeri
   assert.equal((await request("/api/admin/apk/preview",{auth:true,method:"POST",body:{
     delivery:"direct",versionCode:NEXT_VERSION,url:"https://cdn-downloads.org/d/opaque"}})).status,404);
 });
+
+test("the site update route is private and available to the authenticated admin",async()=>{
+  const {request}=fixture();
+  assert.equal((await request("/api/admin/site-update")).status,401);
+  assert.equal((await request("/api/admin/site-update",{method:"POST",auth:true,origin:"https://other.example.test",body:{commit:COMMIT}})).status,403);
+  const status=await request("/api/admin/site-update",{auth:true});
+  assert.equal(status.status,200);
+  assert.equal((await status.json()).configured,false);
+});
