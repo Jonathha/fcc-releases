@@ -211,12 +211,14 @@ test("direct sources reject unsafe links and unregistered packages before offeri
 });
 
 test("the site update route is private and available to the authenticated admin",async()=>{
-  const {request}=fixture();
+  const {request,calls}=fixture();
   assert.equal((await request("/api/admin/site-update")).status,401);
   assert.equal((await request("/api/admin/site-update",{method:"POST",auth:true,origin:"https://other.example.test",body:{commit:COMMIT}})).status,403);
   const status=await request("/api/admin/site-update",{auth:true});
   assert.equal(status.status,200);
-  assert.equal((await status.json()).configured,false);
+  assert.deepEqual(await status.json(),{configured:false});
+  assert.equal((await request("/api/admin/site-update?refresh=1",{auth:true})).status,200);
+  assert.deepEqual(calls.filter(url=>url.includes("github.com")),[]);
 });
 
 test("only an authenticated same-origin deletion can purge withdrawn publications as one batch", async () => {

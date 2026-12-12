@@ -72,18 +72,18 @@ de versões, os hashes e os artefatos da Action.
 
 ## Atualização do próprio site
 
-No painel administrativo, **Atualizar site** compara o commit em produção
-com a main de `Jonathha/fcc-releases`. O botão usa o **Deploy Hook** dos
-Workers Builds, criado para a main em Configurações → Builds da Cloudflare.
+No painel administrativo, **Atualizar site** mostra a revisão em produção.
+O botão usa o **Deploy Hook** dos Workers Builds, ligado à main de
+`Jonathha/fcc-releases` em Configurações → Builds da Cloudflare. A Cloudflare
+busca a revisão; essa aba não chama a API do GitHub.
 Guarde a URL exclusivamente no segredo `FCC_SITE_DEPLOY_HOOK`. A ação não
 executa a compilação Android nem publica APKs.
 
 Use o comando normal `wrangler deploy` no Workers Builds. Ele inclui
 automaticamente o commit, a identidade da compilação e as migrações de
 `migrations/site/` no Worker. A aba confirma a implantação pelo identificador
-do build solicitado, não pela resposta inicial do gatilho. Se a consulta ao
-GitHub estiver indisponível, o gatilho ainda pode implantar a main. O D1 aplica cada migração
-do site ao abrir ou acompanhar essa aba após o deploy, com registro do
+do build solicitado, não pela resposta inicial do gatilho. O D1 aplica cada
+migração do site ao abrir ou acompanhar essa aba após o deploy, com registro do
 hash e aplicação em transação. Se a aba for fechada, a sincronização
 acontece na próxima visita a ela.
 

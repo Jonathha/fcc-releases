@@ -82,10 +82,11 @@ export function makeHandler(fetcher=fetch) {
         }
         if(p==="/api/admin/devices" && m==="GET")return json(await dashboard(env.DB,queryInt(u.searchParams.get("page")??"1",1),u.searchParams.get("online")==="1"));
         if(p==="/api/admin/site-update"){
-          if(m==="GET")return json(await siteUpdateStatus(env,fetcher,undefined,u.searchParams.get("refresh")==="1"));
+          if(m==="GET")return json(await siteUpdateStatus(env));
           if(m!=="POST")throw method();
           sameOrigin(req);
-          return json(await requestSiteUpdate(env,await boundedBody(req,500),fetcher),202);
+          await boundedBody(req,500);
+          return json(await requestSiteUpdate(env,fetcher),202);
         }
         if(p==="/api/admin/builds"){
           if(m==="GET")return json(await builds(env,fetcher));

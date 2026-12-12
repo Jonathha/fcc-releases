@@ -569,18 +569,14 @@ function siteRevision(id, commit) {
 }
 function renderSite(data) {
   siteRevision('#site-current', data.deployed);
-  siteRevision('#site-latest', data.latest);
   const badge = $('#site-badge');
   const status = $('#site-status');
   const deploy = $('#site-deploy');
-  const equal = data.latest && data.latest === data.deployed;
   const waiting = data.deploy?.state === 'waiting';
-  badge.textContent = !data.configured ? 'Gatilho pendente' : waiting ? 'Deploy em andamento' :
-    !data.latest ? 'GitHub indisponível' : equal ? 'Em dia' : 'Nova revisão disponível';
-  badge.className = 'badge ' + (data.configured && equal && !waiting ? 'good' : 'neutral');
+  badge.textContent = !data.configured ? 'Gatilho pendente' : waiting ? 'Deploy em andamento' : 'Pronto para implantar';
+  badge.className = 'badge ' + (data.configured && !waiting ? 'good' : 'neutral');
   $('#site-d1').textContent = data.applied === undefined ? 'Não verificado' : data.applied +
     (data.applied === 1 ? ' migração do site aplicada' : ' migrações do site aplicadas');
-  deploy.textContent = equal ? 'Reimplantar site' : data.latest ? 'Implantar site' : 'Implantar a main';
   deploy.disabled = checkingSite || requestingSite || !data.configured || waiting;
   if (!data.configured) status.textContent = 'O Worker precisa de um Deploy Hook da main.';
   else if (waiting) status.textContent = 'Aguarde a Cloudflare terminar. Esta aba confere o resultado automaticamente.';
@@ -590,14 +586,14 @@ function renderSite(data) {
   else if (data.deploy?.state === 'superseded') status.textContent = 'O último pedido foi confirmado. Há uma implantação mais recente em produção.';
   else if (data.deploy?.state === 'failed') status.textContent = 'O último pedido foi recusado pela Cloudflare.';
   else if (data.deploy?.state === 'not_confirmed') status.textContent = 'Deploy não confirmado. Confira o histórico na Cloudflare antes de repetir.';
-  else status.textContent = data.latest ? '' : 'A comparação está indisponível. A Cloudflare ainda pode implantar a main.';
+  else status.textContent = '';
 }
-async function loadSite(fresh = false) {
+async function loadSite() {
   if (!state.authorized || checkingSite || requestingSite) return;
   checkingSite = true;
   $('#site-check').disabled = $('#site-deploy').disabled = true;
   try {
-    siteData = await api('/api/admin/site-update' + (fresh ? '?refresh=1' : ''));
+    siteData = await api('/api/admin/site-update');
     checkingSite = false;
     renderSite(siteData);
   } catch (error) {
@@ -612,14 +608,14 @@ async function loadSite(fresh = false) {
     $('#site-check').disabled = false;
   }
 }
-$('#site-check').addEventListener('click', () => loadSite(true));
+$('#site-check').addEventListener('click', () => loadSite());
 $('#site-deploy').addEventListener('click', async () => {
   if (!siteData?.configured || $('#site-deploy').disabled || requestingSite) return;
   requestingSite = true;
   $('#site-check').disabled = $('#site-deploy').disabled = true;
   $('#site-status').textContent = 'Solicitando à Cloudflare…';
   try {
-    await api('/api/admin/site-update', jsonPost({commit:siteData.latest}));
+    await api('/api/admin/site-update', jsonPost({}));
     requestingSite = false;
     await loadSite();
   } catch (error) {
