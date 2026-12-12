@@ -410,10 +410,78 @@ $('#open-online').onclick = $('#show-online').onclick = () => filterDevices(true
 $('#show-all').onclick = () => filterDevices(false);
 $('#prev').onclick = () => { devicePage--; presence(); };
 $('#next').onclick = () => { devicePage++; presence(); };
+let siteData, checkingSite = false, requestingSite = false;
+function siteRevision(id, commit) {
+  const out = $(id);
+  if (!/^[a-f0-9]{40}$/.test(commit ?? '')) { out.textContent = 'Não disponível'; return; }
+  const link = el('a', commit.slice(0, 8), 'quiet-link');
+  link.href = 'https://github.com/Jonathha/fcc-releases/commit/' + commit;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  out.replaceChildren(link);
+}
+function renderSite(data) {
+  siteRevision('#site-current', data.deployed);
+  siteRevision('#site-latest', data.latest);
+  const badge = $('#site-badge');
+  const status = $('#site-status');
+  const deploy = $('#site-deploy');
+  const equal = data.latest && data.latest === data.deployed;
+  const waiting = data.deploy?.state === 'waiting';
+  badge.textContent = !data.configured ? 'Gatilho pendente' : waiting ? 'Deploy em andamento' :
+    !data.latest ? 'GitHub indisponível' : equal ? 'Em dia' : 'Nova revisão disponível';
+  badge.className = 'badge ' + (data.configured && equal && !waiting ? 'good' : 'neutral');
+  $('#site-d1').textContent = data.applied === undefined ? 'Não verificado' : data.applied +
+    (data.applied === 1 ? ' migração do site aplicada' : ' migrações do site aplicadas');
+  deploy.textContent = equal ? 'Reimplantar site' : 'Implantar site';
+  deploy.disabled = checkingSite || requestingSite || !data.configured || !data.latest || waiting;
+  if (!data.configured) status.textContent = 'O Worker precisa de um Deploy Hook da main.';
+  else if (waiting) status.textContent = 'Aguarde a Cloudflare terminar. Esta aba confere o resultado automaticamente.';
+  else if (data.deploy?.state === 'deployed') status.textContent = data.deployed === data.deploy.target
+    ? 'Implantação confirmada. Migrações do D1 conferidas.'
+    : 'A Cloudflare implantou outra revisão. Confira o commit em produção.';
+  else if (data.deploy?.state === 'failed') status.textContent = 'O último pedido foi recusado pela Cloudflare.';
+  else if (data.deploy?.state === 'not_confirmed') status.textContent = 'Deploy não confirmado. Confira o histórico na Cloudflare antes de repetir.';
+  else status.textContent = '';
+}
+async function loadSite(fresh = false) {
+  if (!state.authorized || checkingSite || requestingSite) return;
+  checkingSite = true;
+  $('#site-check').disabled = $('#site-deploy').disabled = true;
+  try {
+    siteData = await api('/api/admin/site-update' + (fresh ? '?refresh=1' : ''));
+    checkingSite = false;
+    renderSite(siteData);
+  } catch (error) {
+    siteData = null;
+    if (!goToLogin(error)) $('#site-status').textContent = error.message;
+  } finally {
+    checkingSite = false;
+    $('#site-check').disabled = false;
+  }
+}
+$('#site-check').addEventListener('click', () => loadSite(true));
+$('#site-deploy').addEventListener('click', async () => {
+  if (!siteData?.latest || $('#site-deploy').disabled || requestingSite) return;
+  requestingSite = true;
+  $('#site-check').disabled = $('#site-deploy').disabled = true;
+  $('#site-status').textContent = 'Solicitando à Cloudflare…';
+  try {
+    await api('/api/admin/site-update', jsonPost({commit:siteData.latest}));
+    requestingSite = false;
+    await loadSite();
+  } catch (error) {
+    if (!goToLogin(error)) $('#site-status').textContent = error.message;
+  } finally {
+    requestingSite = false;
+    $('#site-check').disabled = false;
+  }
+});
 function refresh(initial = false) {
   if (!state.authorized || document.hidden) return;
   if (!$('#dispositivos').hidden || !$('#visao-geral').hidden) presence();
   if (!$('#compilacoes').hidden || (initial && !$('#nova').hidden)) loadBuilds();
+  if (!$('#site').hidden && (initial || siteData?.deploy?.state === 'waiting')) loadSite();
 }
 setInterval(() => refresh(), 20000);
 document.addEventListener('visibilitychange', () => refresh(true));

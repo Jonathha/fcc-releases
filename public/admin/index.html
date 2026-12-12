@@ -8,7 +8,7 @@
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
 <link rel="stylesheet" href="/console.css?v=2">
-<script type="module" src="/admin.js?v=console2"></script>
+<script type="module" src="/admin.js?v=console3"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -21,6 +21,7 @@
      <a href="#compilacoes" data-page="compilacoes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"/></svg>Compilações</a>
      <a href="#atualizacoes" data-page="atualizacoes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3 M6 9l6-6 6 6 M3 14v6h18v-6"/></svg>Distribuição</a>
      <a href="#dispositivos" data-page="dispositivos"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2z M11 18h2"/></svg>Dispositivos</a>
+     <a href="#site" data-page="site"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 13-6l3 3 M20 4v4h-4 M20 13a8 8 0 0 1-13 6l-3-3 M4 20v-4h4"/></svg>Atualizar site</a>
    </nav>
    <a class="site-link" href="/">Ver site público</a>
  </aside>
@@ -47,6 +48,20 @@
        <p id="build-status" class="hint" role="status"></p>
      </form>
      <section class="card stack"><h2>Fila e arquivos</h2><div id="builds"></div></section>
+   </section>
+   <section id="site" class="panel" hidden>
+     <div class="section-heading"><div><p class="eyebrow">GitHub e Cloudflare</p><h1 tabindex="-1">Atualizar site</h1><p class="lede">Implante a revisão da main do FCC Releases e aplique as novas migrações aditivas do D1.</p></div><button type="button" class="button secondary" id="site-check">Verificar versão</button></div>
+     <section class="card stack">
+       <div class="section-heading compact"><h2>Versão do painel</h2><span id="site-badge" class="badge neutral">Consultando…</span></div>
+       <div class="pair">
+         <div><span class="muted">Em produção</span><p id="site-current">—</p></div>
+         <div><span class="muted">No GitHub</span><p id="site-latest">—</p></div>
+       </div>
+       <div class="section-heading compact"><h2>Banco D1</h2><span id="site-d1" class="hint">—</span></div>
+       <p class="muted">O processo não reexecuta SQL antigo nem apaga tabelas ou dados.</p>
+       <div class="form-actions"><button type="button" class="button primary" id="site-deploy" disabled>Implantar site</button></div>
+       <p id="site-status" class="hint" role="status"></p>
+     </section>
    </section>
    <section id="dispositivos" class="panel" hidden>
      <div class="section-heading"><div><p class="eyebrow">Atividade do app</p><h1 tabindex="-1">Dispositivos</h1><p class="lede">Um ID por dispositivo e perfil Android verificado. Online indica atividade nos últimos 150 segundos.</p></div></div>

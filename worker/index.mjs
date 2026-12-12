@@ -1,3 +1,4 @@
+import {siteUpdateStatus,requestSiteUpdate} from "./site-update.mjs";
 import {setup,dispatch,builds,receivePart,finishUpload,stagedFile,changeRelease} from "./distribution.mjs";
 import {heartbeat,dashboard,sourceHash} from "./presence.mjs";
 import {admin} from "./auth.mjs";
@@ -80,6 +81,12 @@ export function makeHandler(fetcher=fetch) {
           return json({ok:true,redirect:"/cdn-cgi/access/logout"});
         }
         if(p==="/api/admin/devices" && m==="GET")return json(await dashboard(env.DB,queryInt(u.searchParams.get("page")??"1",1),u.searchParams.get("online")==="1"));
+        if(p==="/api/admin/site-update"){
+          if(m==="GET")return json(await siteUpdateStatus(env,fetcher,undefined,u.searchParams.get("refresh")==="1"));
+          if(m!=="POST")throw method();
+          sameOrigin(req);
+          return json(await requestSiteUpdate(env,await boundedBody(req,500),fetcher),202);
+        }
         if(p==="/api/admin/builds"){
           if(m==="GET")return json(await builds(env,fetcher));
           if(m!=="POST")throw method();

@@ -70,6 +70,28 @@ externos continuam sujeitos às regras da hospedagem de origem.
 Pausar e excluir interrompem a oferta. Excluir o link preserva o histórico
 de versões, os hashes e os artefatos da Action.
 
+## Atualização do próprio site
+
+No painel administrativo, **Atualizar site** compara o commit em produção
+com a main de `Jonathha/fcc-releases`. O botão usa o **Deploy Hook** dos
+Workers Builds, criado para a main em Configurações → Builds da Cloudflare.
+Guarde a URL exclusivamente no segredo `FCC_SITE_DEPLOY_HOOK`. A ação não
+executa a compilação Android nem publica APKs.
+
+Use o comando normal `wrangler deploy` no Workers Builds. Ele inclui
+automaticamente o commit, a identidade da compilação e as migrações de
+`migrations/site/` no Worker. A aba confirma a implantação pelo identificador
+do build, não pela resposta inicial do gatilho. O D1 aplica cada migração
+do site ao abrir ou acompanhar essa aba após o deploy, com registro do
+hash e aplicação em transação. Se a aba for fechada, a sincronização
+acontece na próxima visita a ela.
+
+Para o D1, acrescente **um novo SQL numerado em `migrations/site/`** com uma
+operação aditiva: criar tabela ou índice, ou adicionar coluna. Não edite
+migrações já aplicadas. Os SQLs antigos na raiz de `migrations/` não entram
+nesse fluxo e não são reexecutados. Migrações destrutivas ficam fora da
+atualização automática e exigem manutenção separada.
+
 ## Atividade
 
 A versão release envia presença a cada minuto em primeiro plano. O Worker

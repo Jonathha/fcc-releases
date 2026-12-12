@@ -1,0 +1,121 @@
+import {assert,HttpError} from "./policy.mjs";
+import {siteBuild} from "./site-build.mjs";
+
+const revision=/^[a-f0-9]{40}$/;
+const repo="https://api.github.com/repos/Jonathha/fcc-releases/commits/main";
+const hooks=/^\/client\/v4\/workers\/builds\/deploy_hooks\/[A-Za-z0-9_-]{20,180}$/;
+const lease=900;
+let cachedHead;
+const applied=new WeakMap();
+
+function hookUrl(raw){
+  try {
+    const url=new URL(raw);
+    return url.origin==="https://api.cloudflare.com" && !url.username && !url.password &&
+      !url.search && !url.hash && hooks.test(url.pathname) ? url : null;
+  } catch {return null;}
+}
+
+async function mainHead(fetcher,fresh=false) {
+  if(!fresh && cachedHead?.expires>Date.now())return cachedHead.commit;
+  try {
+    const response=await fetcher(repo,{headers:{"User-Agent":"FCC-Releases","Accept":"application/vnd.github+json"},
+      redirect:"error",signal:AbortSignal.timeout(7000)});
+    if(!response.ok)return null;
+    const {sha}=await response.json();
+    if(typeof sha!=="string"||!revision.test(sha))return null;
+    cachedHead={commit:sha,expires:Date.now()+90000};
+    return sha;
+  } catch {return null;}
+}
+
+export async function migrateSite(db,migrations) {
+  await db.prepare("CREATE TABLE IF NOT EXISTS site_schema_migrations (name TEXT PRIMARY KEY, hash TEXT NOT NULL, applied_at INTEGER NOT NULL)").run();
+  const {results}=await db.prepare("SELECT name,hash FROM site_schema_migrations").all();
+  const existing=new Map(results.map(row=>[row.name,row.hash]));
+  for(const m of migrations)assert(!existing.has(m.name)||existing.get(m.name)===m.hash,409,"Uma migração do site já aplicada foi modificada. Crie um novo arquivo SQL.");
+  for(const m of migrations){
+    const read=()=>db.prepare("SELECT hash FROM site_schema_migrations WHERE name=?").bind(m.name).first();
+    let row=await read();
+    if(!row){
+      try{
+        await db.batch([
+          db.prepare("INSERT INTO site_schema_migrations(name,hash,applied_at) VALUES (?,?,unixepoch())").bind(m.name,m.hash),
+          db.prepare(m.sql)
+        ]);
+      } catch(error) {
+        row=await read();
+        if(!row)throw error;
+      }
+    }
+    assert(!row||row.hash===m.hash,409,"Uma migração do site já aplicada foi modificada. Crie um novo arquivo SQL.");
+  }
+  return migrations.length;
+}
+
+function initialize(db,build) {
+  const ready=applied.get(db);
+  if(ready?.id===build.build)return ready.result;
+  const result=migrateSite(db,build.migrations).catch(error=>{
+    if(applied.get(db)?.result===result)applied.delete(db);
+    throw error;
+  });
+  applied.set(db,{id:build.build,result});
+  return result;
+}
+
+async function loadRequest(db){
+  return db.prepare("SELECT nonce,target,base_build,state,requested_at FROM site_deploy_request WHERE id=1").first();
+}
+
+export async function siteUpdateStatus(env,fetcher,build=siteBuild,fresh=false){
+  const latest=await mainHead(fetcher,fresh);
+  const configured=!!(hookUrl(env.FCC_SITE_DEPLOY_HOOK)&&build.build&&build.commit);
+  if(!build.build||!build.commit)return {configured:false,latest};
+  const appliedCount=await initialize(env.DB,build);
+  const row=await loadRequest(env.DB);
+  let deploy;
+  if(row){
+    const changed=build.build!==row.base_build;
+    const state=changed?"deployed":row.state==="failed"?"failed":
+      row.requested_at+lease<=Math.floor(Date.now()/1000)?"not_confirmed":"waiting";
+    deploy={state,target:row.target,requestedAt:row.requested_at};
+  }
+  return {configured,latest,deployed:build.commit,build:build.build,applied:appliedCount,deploy};
+}
+
+export async function requestSiteUpdate(env,body,fetcher,build=siteBuild){
+  const hook=hookUrl(env.FCC_SITE_DEPLOY_HOOK);
+  assert(hook&&build.build&&build.commit,503,"O gatilho de atualização do site não está configurado.");
+  assert(typeof body?.commit==="string"&&revision.test(body.commit),400,"Confira a versão do GitHub primeiro.");
+  const latest=await mainHead(fetcher,true);
+  assert(latest,503,"Não foi possível conferir a main no GitHub.");
+  assert(latest===body.commit,409,"A main mudou. Confira a nova revisão antes de implantar.");
+  await initialize(env.DB,build);
+  const nonce=crypto.randomUUID();
+  const lock=await env.DB.prepare(`INSERT INTO site_deploy_request(id,nonce,target,base_build,state,requested_at)
+    VALUES (1,?,?,?,'waiting',unixepoch())
+    ON CONFLICT(id) DO UPDATE SET nonce=excluded.nonce,target=excluded.target,base_build=excluded.base_build,
+      state=excluded.state,requested_at=excluded.requested_at WHERE site_deploy_request.state='failed'
+       OR site_deploy_request.base_build<>excluded.base_build OR site_deploy_request.requested_at<=unixepoch()-?
+    RETURNING id`).bind(nonce,latest,build.build,lease).first();
+  assert(lock,409,"Já existe um deploy solicitado. Acompanhe o status nesta aba.");
+  const set=state=>env.DB.prepare("UPDATE site_deploy_request SET state=? WHERE nonce=?").bind(state,nonce).run();
+  let response;
+  try {
+    response=await fetcher(hook.toString(),{method:"POST",redirect:"error",signal:AbortSignal.timeout(12000)});
+  } catch {
+    throw new HttpError(503,"A Cloudflare não confirmou o envio. Confira o status antes de repetir.");
+  }
+  if(!response.ok) {
+    await set("failed");
+    throw new HttpError(502,"A Cloudflare recusou o deploy (HTTP "+response.status+").");
+  }
+  const receipt=await response.json().catch(()=>null);
+  if(receipt?.success===false){
+    await set("failed");
+    throw new HttpError(502,"A Cloudflare não aceitou iniciar o deploy.");
+  }
+  await set("sent");
+  return {requested:true,target:latest};
+}
