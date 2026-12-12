@@ -98,8 +98,9 @@ export async function heartbeat(env,body,fetcher) {
   if(!row || row.code!==code || row.hash!==hash || expires<=now || !valid(message,body.signature,key)){
     assert(body.chain,428,"Atestado necessário.");
     const known=await env.DB.prepare(`SELECT 1 FROM built_apks WHERE version_code=? AND sha256=? AND signer_sha256=?
-      UNION ALL SELECT 1 FROM releases WHERE apk_version=? AND apk_sha256=? AND kind='apk' LIMIT 1`)
-      .bind(code,hash,env.APK_CERT_SHA256,code,hash).first();
+      UNION ALL SELECT 1 FROM releases WHERE apk_version=? AND apk_sha256=? AND kind='apk'
+      UNION ALL SELECT 1 FROM release_identities WHERE code=? AND hash=? LIMIT 1`)
+      .bind(code,hash,env.APK_CERT_SHA256,code,hash,code,hash).first();
     assert(known,403,"Versão desconhecida.");
     try {
       ({key,expires}=await attest(body.chain,env,fetcher,identity,code));

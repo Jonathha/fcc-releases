@@ -7,8 +7,8 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
-<link rel="stylesheet" href="/console.css?v=2">
-<script type="module" src="/admin.js?v=console4"></script>
+<link rel="stylesheet" href="/console.css?v=3">
+<script type="module" src="/admin.js?v=console5"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -36,7 +36,12 @@
      </section>
      <div class="metrics" id="metrics" aria-label="Contagem de atualizações" aria-busy="true"></div>
      <section class="card stack"><div class="section-heading compact"><h2>Uso por versão</h2><a href="#dispositivos" class="quiet-link">Ver dispositivos</a></div><div id="versions"></div></section>
-     <section class="card stack" aria-labelledby="recent-title"><div class="section-heading compact"><div><h2 id="recent-title">Atividade recente</h2><p class="muted">Publicações e retiradas neste painel.</p></div><a class="quiet-link" href="#atualizacoes">Ver histórico</a></div><div id="recent-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div></section>
+     <section class="card stack" aria-labelledby="recent-title">
+       <div class="section-heading compact"><div><h2 id="recent-title" tabindex="-1">Atividade recente</h2><p class="muted">Publicações e retiradas neste painel.</p></div><div class="recent-actions"><button type="button" id="select-recent" class="button secondary" hidden>Selecionar</button><a class="quiet-link" href="#atualizacoes">Ver histórico</a></div></div>
+       <p id="recent-hold-hint" class="hint muted" hidden>Segure uma publicação com o link excluído ou toque em Selecionar.</p>
+       <div id="recent-selection" hidden><p id="recent-count" class="hint" role="status"></p><div class="form-actions"><button type="button" id="cancel-recent" class="button secondary">Cancelar seleção</button><button type="button" id="review-recent" class="button primary" disabled>Revisar exclusão</button></div></div>
+       <div id="recent-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div>
+     </section>
      <section class="card stack"><h2>Acesso</h2><p class="muted">O painel e as ações de publicação exigem acesso de administrador.</p><button id="signout" class="button secondary" type="button" disabled>Sair do painel</button></section>
    </section>
    <section id="compilacoes" class="panel" hidden>

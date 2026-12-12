@@ -8,6 +8,7 @@ export async function setup(db) {
     const sql = [
       "CREATE TABLE IF NOT EXISTS staged (code INTEGER PRIMARY KEY, hash TEXT NOT NULL, parts INTEGER NOT NULL, ready INTEGER NOT NULL)",
       "CREATE TABLE IF NOT EXISTS audiences (publication TEXT PRIMARY KEY, scope INTEGER NOT NULL, sources TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS release_identities (code INTEGER NOT NULL, hash TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(code,hash))",
       "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, code INTEGER NOT NULL, hash TEXT NOT NULL, public_key TEXT NOT NULL, seen INTEGER NOT NULL, signed INTEGER NOT NULL, expires INTEGER NOT NULL)",
       "CREATE INDEX IF NOT EXISTS device_seen ON devices(seen DESC,id)",
       "CREATE TABLE IF NOT EXISTS jobs (code INTEGER PRIMARY KEY, name TEXT NOT NULL, run TEXT, created INTEGER NOT NULL)",
@@ -153,7 +154,10 @@ export async function audience(db,scope,version) {
   if (!scope) return [];
   const {results}=await db.prepare(`SELECT apk_version AS code,apk_sha256 AS hash FROM
     (SELECT apk_version,apk_sha256,row_number() OVER (PARTITION BY apk_version ORDER BY revision DESC) AS pos
-    FROM releases WHERE kind='apk' AND apk_version<? AND apk_sha256 IS NOT NULL)
+    FROM (
+      SELECT apk_version,apk_sha256,revision FROM releases WHERE kind='apk'
+      UNION ALL SELECT code,hash,revision FROM release_identities
+    ) WHERE apk_version<? AND apk_sha256 IS NOT NULL)
     WHERE pos=1 ORDER BY apk_version DESC LIMIT ?`).bind(version,scope).all();
   assert(results.length,409,"Não há versão anterior registrada para esse público.");
   return results;

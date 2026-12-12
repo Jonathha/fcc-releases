@@ -275,6 +275,34 @@ export async function retract(db, revision, actor, bucket) {
   return { removed: true };
 }
 
+export async function purgeReleases(db, raw) {
+  const revisions = raw?.revisions;
+  assert(Array.isArray(revisions) && revisions.length >= 1 && revisions.length <= 5 &&
+    new Set(revisions).size === revisions.length, 400, "Selecione de uma a cinco publicações distintas.");
+  revisions.forEach(value => int(value, 1));
+  // All statements share the same eligibility check within a single D1 transaction.
+  const batch = `WITH eligible AS MATERIALIZED (
+    SELECT revision,publish_key,apk_version,apk_sha256 FROM releases
+    WHERE kind='apk' AND removed_at IS NOT NULL AND apk_url IS NULL
+      AND revision IN (SELECT value FROM json_each(?))
+  ), chosen AS (
+    SELECT * FROM eligible WHERE (SELECT count(*) FROM eligible)=?
+  ) `;
+  const scoped = sql => db.prepare(batch+sql).bind(JSON.stringify(revisions),revisions.length);
+  const [, , , result] = await db.batch([
+    // Keep only the installed version's identity, not its publication or offer.
+    scoped(`INSERT INTO release_identities (code,hash,revision)
+      SELECT apk_version,apk_sha256,revision FROM chosen
+      WHERE apk_version>0 AND apk_sha256 IS NOT NULL
+      ON CONFLICT(code,hash) DO UPDATE SET revision=max(release_identities.revision,excluded.revision)`),
+    scoped("DELETE FROM audiences WHERE publication IN (SELECT publish_key FROM chosen)"),
+    scoped("DELETE FROM release_audit WHERE revision IN (SELECT revision FROM chosen)"),
+    scoped("DELETE FROM releases WHERE revision IN (SELECT revision FROM chosen) RETURNING revision"),
+  ]);
+  assert(result.results.length === revisions.length, 409, "A seleção mudou. Só publicações com o link excluído podem ser apagadas.");
+  return { purged: result.results.map(row => row.revision) };
+}
+
 const publicRow = row => ({ revision: row.revision, kind: "apk", title: row.title, notes: row.notes,
   createdAt: row.created_at, versionCode: row.apk_version, versionName: row.apk_name });
 

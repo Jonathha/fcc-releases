@@ -218,3 +218,44 @@ test("the site update route is private and available to the authenticated admin"
   assert.equal(status.status,200);
   assert.equal((await status.json()).configured,false);
 });
+
+test("only an authenticated same-origin deletion can purge withdrawn publications as one batch", async () => {
+  const {request,env}=fixture();
+  await request("/api/admin/releases",{auth:true});
+  const add=async (key,url,removed,code,hash=APK_HASH) => {
+    const row=await env.DB.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,apk_version,apk_name,apk_url,apk_sha256,removed_at)
+      VALUES (?,'apk','notice',?,'notas privadas',1,100,?,'1.0',?,?,?) RETURNING revision`)
+      .bind(key,key,code,url,hash,removed).first();
+    await env.DB.prepare("INSERT INTO audiences VALUES (?,0,'[]')").bind(key).all();
+    await env.DB.prepare("INSERT INTO release_audit(revision,action,actor) VALUES (?,'publish',?)").bind(row.revision,EMAIL).all();
+    return row.revision;
+  };
+  const a=await add("a",null,"2026-12-01",133);
+  const b=await add("b",null,"2026-12-01",134);
+  const live=await add("live",APK_URL,null,132);
+  const paused=await add("paused",APK_URL,"2026-12-01",130);
+  const untouched=await add("not selected",null,"2026-12-01",131);
+  const send=(revisions,extra={})=>request("/api/admin/releases/purge",{method:"POST",auth:true,body:{revisions},...extra});
+  assert.equal((await send([a],{auth:false})).status,401);
+  assert.equal((await send([a],{origin:"https://different.example.test"})).status,403);
+  assert.equal((await send([a,a])).status,400);
+  assert.equal((await send([a,live])).status,409);
+  assert.equal((await send([a,paused])).status,409);
+  assert.equal((await send([a,999])).status,409);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM release_audit").first()).n,5);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM audiences").first()).n,5);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM release_identities").first()).n,0);
+  const response=await send([b,a]);
+  assert.equal(response.status,200);
+  assert.deepEqual((await response.json()).purged.sort((x,y)=>x-y),[a,b]);
+  const history=await (await request("/api/admin/releases",{auth:true})).json();
+  assert.deepEqual(history.releases.map(row=>row.revision),[untouched,paused,live]);
+  assert.deepEqual(history.totals,{live:1,removed:2});
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM release_audit").first()).n,3);
+  assert.equal((await env.DB.prepare("SELECT count(*) AS n FROM audiences").first()).n,3);
+  assert.deepEqual((await env.DB.prepare("SELECT code,hash FROM release_identities ORDER BY code").all()).results
+    .map(row=>[row.code,row.hash]),[[133,APK_HASH],[134,APK_HASH]]);
+  const {audience}=await import("./distribution.mjs");
+  assert.deepEqual((await audience(env.DB,3,140)).map(row=>row.code),[134,133,132]);
+  assert.equal((await send([a])).status,409);
+});

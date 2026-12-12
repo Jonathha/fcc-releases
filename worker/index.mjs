@@ -5,7 +5,7 @@ import {admin} from "./auth.mjs";
 import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
 import {HttpError,apkInput,assert,base64url,boundedBody,enc,queryInt,sameOrigin,verifyPublishedApk,verifySecret} from "./policy.mjs";
 import {verifiedBuild} from "./build-proof.mjs";
-import {adminList,approvedBuilds,directBuildRef,previewApk,previewDirectApk,publicList,publicUpdate,publishApk,publishManualApk,publishDirectApk,readPublishedApk,retract,saveBuiltApk} from "./store.mjs";
+import {adminList,approvedBuilds,directBuildRef,previewApk,previewDirectApk,publicList,publicUpdate,purgeReleases,publishApk,publishManualApk,publishDirectApk,readPublishedApk,retract,saveBuiltApk} from "./store.mjs";
 
 const RESPONSE_HEADERS={
   "X-Content-Type-Options":"nosniff",
@@ -125,6 +125,11 @@ export function makeHandler(fetcher=fetch) {
           if(body.delivery==="manual" || body.delivery==="hosted")return json(await publishManualApk(env.DB,body,email,env.APK_CERT_SHA256,u.origin,fetcher),201);
           if(body.delivery==="direct")return json(await publishDirectApk(env.DB,body,email,env.APK_CERT_SHA256,u.origin),201);
           return json(await publishApk(env.DB,body,email,env.APK_CERT_SHA256,env.APK_STORE,fetcher),201);
+        }
+        if(p==="/api/admin/releases/purge"){
+          if(m!=="POST")throw method();
+          sameOrigin(req);
+          return json(await purgeReleases(env.DB,await boundedBody(req,500)));
         }
         const deleteMatch=/^\/api\/admin\/releases\/([0-9]+)$/.exec(p);
         if(deleteMatch){

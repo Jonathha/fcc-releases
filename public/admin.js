@@ -7,6 +7,11 @@ const notice = $('#dashboard-notice');
 const submit = $('#save-draft');
 const version = $('#apk-build');
 const apkUrl = $('#apk-url');
+const recentList = $('#recent-list');
+const selectRecent = $('#select-recent');
+const selectedRecent = new Set();
+let selectingRecent = false, purgingHistory = false;
+const canPurge = row => Boolean(row.removedAt && row.deleted);
 const pages = [...document.querySelectorAll('.panel')];
 const nav = [...document.querySelectorAll('[data-page]')];
 const state = { rows: [], nextBefore: null, filter: 'all', busy: false, authorized: false };
@@ -37,6 +42,7 @@ function route() {
     if (link.dataset.page === navId) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   });
+  if (target.id !== 'visao-geral' && selectingRecent) endRecentSelection(false);
   target.querySelector('h1')?.focus({ preventScroll: true });
   window.scrollTo(0, 0);
   refresh(true);
@@ -44,7 +50,7 @@ function route() {
 
 window.addEventListener('hashchange', route);
 
-function releaseRow(row) {
+function releaseRow(row, recent = false) {
   const entry = el('article', '', 'update-row');
   const details = el('div');
   const meta = el('div', '', 'history-meta');
@@ -60,6 +66,32 @@ function releaseRow(row) {
   entry.append(details);
   if (row.hash) details.append(hashes(row.hash));
   if (row.sources?.length) details.append(el('small', 'Público · ' + row.sources.map(s => s.code + ' (' + s.hash.slice(0, 8) + ')').join(', ')));
+  if (recent) {
+    entry.dataset.revision = row.revision;
+    entry.classList.toggle('recent-purgable', canPurge(row));
+    if (selectingRecent) {
+      if (canPurge(row)) {
+        const label = el('label', '', 'recent-check');
+        const check = el('input');
+        check.type = 'checkbox';
+        check.checked = selectedRecent.has(row.revision);
+        check.disabled = purgingHistory;
+        check.setAttribute('aria-label', `Selecionar ${row.title}, revisão ${row.revision}`);
+        label.append(check, el('span', 'Selecionar'));
+        details.append(label);
+        entry.classList.toggle('recent-picked', check.checked);
+        check.addEventListener('change', () => {
+          if (check.checked) selectedRecent.add(row.revision);
+          else selectedRecent.delete(row.revision);
+          entry.classList.toggle('recent-picked', check.checked);
+          updateRecentSelection();
+        });
+      }
+      return entry;
+    }
+  } else if (canPurge(row)) {
+    entry.append(action('Apagar do histórico', () => purgeHistory([row]), true));
+  }
   if (row.managed && !row.deleted) {
     const actions = el('div', '', 'row-actions');
     actions.append(action(row.removedAt ? 'Retomar' : 'Pausar', () => change(row, row.removedAt ? 'resume' : 'pause')),
@@ -85,10 +117,9 @@ function filteredRows() {
 
 function renderRows() {
   const rows = filteredRows();
-  $('#all-list').replaceChildren(...rows.map(releaseRow));
+  $('#all-list').replaceChildren(...rows.map(row => releaseRow(row)));
   if (!rows.length) $('#all-list').append(el('p', state.rows.length ? 'Nenhuma atualização neste filtro.' : 'Nenhuma versão publicada ainda.', 'empty catalog-empty'));
-  $('#recent-list').replaceChildren(...state.rows.slice(0, 5).map(releaseRow));
-  if (!state.rows.length) $('#recent-list').append(el('p', 'Nenhuma atualização publicada ainda.', 'muted'));
+  renderRecent();
   const totals = state.totals ?? { live: 0, removed: 0 };
   $('#metrics').replaceChildren(
     metric('Publicadas', totals.live ?? 0),
@@ -96,6 +127,121 @@ function renderRows() {
   );
   $('#all-list').setAttribute('aria-busy', 'false');
   $('#recent-list').setAttribute('aria-busy', 'false');
+}
+
+function updateRecentSelection() {
+  const count = selectedRecent.size;
+  $('#recent-count').textContent = count === 1 ? '1 publicação selecionada' : `${count} publicações selecionadas`;
+  $('#review-recent').disabled = !count || purgingHistory;
+  $('#cancel-recent').disabled = purgingHistory;
+}
+function renderRecent() {
+  const rows = state.rows.slice(0, 5);
+  const eligible = new Set(rows.filter(canPurge).map(row => row.revision));
+  for (const id of selectedRecent) if (!eligible.has(id)) selectedRecent.delete(id);
+  if (!eligible.size) selectingRecent = false;
+  recentList.replaceChildren(...rows.map(row => releaseRow(row, true)));
+  if (!rows.length) recentList.append(el('p', 'Nenhuma atualização publicada ainda.', 'muted'));
+  selectRecent.hidden = selectingRecent || !eligible.size;
+  selectRecent.disabled = purgingHistory;
+  $('#recent-selection').hidden = !selectingRecent;
+  $('#recent-hold-hint').hidden = selectingRecent || !eligible.size;
+  updateRecentSelection();
+}
+function beginRecentSelection(id, focus = false) {
+  if (selectingRecent || purgingHistory || dialog.open) return;
+  selectingRecent = true;
+  if (id !== undefined) selectedRecent.add(id);
+  renderRecent();
+  if (focus) recentList.querySelector('input')?.focus();
+}
+function endRecentSelection(focus = true) {
+  selectingRecent = false;
+  selectedRecent.clear();
+  renderRecent();
+  if (focus) (selectRecent.hidden ? $('#recent-title') : selectRecent).focus();
+}
+selectRecent.addEventListener('click', () => beginRecentSelection(undefined, true));
+$('#cancel-recent').addEventListener('click', () => endRecentSelection());
+$('#review-recent').addEventListener('click', () => purgeHistory(
+  state.rows.slice(0, 5).filter(row => selectedRecent.has(row.revision) && canPurge(row))
+).catch(error => { if (!goToLogin(error)) feedback(error.message, true); }));
+
+const interactiveInRow = 'a,button,input,label,summary,details';
+let heldRelease;
+function cancelHold() {
+  clearTimeout(heldRelease?.timer);
+  heldRelease = null;
+}
+recentList.addEventListener('pointerdown', event => {
+  if (heldRelease) cancelHold();
+  if (selectingRecent || purgingHistory || !event.isPrimary || event.button !== 0 || event.target.closest(interactiveInRow)) return;
+  const row = event.target.closest('.recent-purgable');
+  if (!row) return;
+  heldRelease = { x: event.clientX, y: event.clientY, pointer: event.pointerId, timer: setTimeout(() => {
+    if (!row.isConnected) return cancelHold();
+    cancelHold();
+    beginRecentSelection(Number(row.dataset.revision));
+  }, 500) };
+});
+window.addEventListener('pointermove', event => {
+  if (heldRelease?.pointer === event.pointerId &&
+      Math.hypot(event.clientX - heldRelease.x, event.clientY - heldRelease.y) > 10) cancelHold();
+}, { passive: true });
+for (const event of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(event, cancelHold);
+window.addEventListener('scroll', cancelHold, { capture: true, passive: true });
+recentList.addEventListener('contextmenu', event => {
+  if (event.pointerType === 'touch' && event.target.closest('.recent-purgable') && !event.target.closest(interactiveInRow)) event.preventDefault();
+});
+recentList.addEventListener('click', event => {
+  if (!selectingRecent || purgingHistory || event.target.closest(interactiveInRow)) return;
+  event.target.closest('.recent-purgable')?.querySelector('input')?.click();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && selectingRecent && !dialog.open && !purgingHistory) endRecentSelection();
+});
+
+async function purgeHistory(rows) {
+  if (!rows.length || purgingHistory) return;
+  const batch = rows.length > 1;
+  if (!await confirmPublish({
+    title: batch ? `Apagar ${rows.length} publicações do histórico?` : 'Apagar publicação do histórico?',
+    message: 'As publicações selecionadas serão removidas do banco e do painel. Não dá para desfazer.',
+    preview: rows.map(row => `Revisão ${row.revision} · ${row.title}`).join('\n'),
+    action: 'Apagar definitivamente',
+    destructive: true,
+  })) return;
+  const revisions = rows.map(row => row.revision);
+  purgingHistory = true;
+  selectRecent.disabled = true;
+  recentList.querySelectorAll('input').forEach(input => { input.disabled = true; });
+  updateRecentSelection();
+  try {
+    const result = await api('/api/admin/releases/purge', jsonPost({ revisions }));
+    const purged = new Set(result.purged);
+    if (purged.size !== revisions.length || !revisions.every(id => purged.has(id))) {
+      throw new Error('Não foi possível confirmar a exclusão. Confira o histórico.');
+    }
+    state.rows = state.rows.filter(row => !purged.has(row.revision));
+    if (state.totals) state.totals.removed = Math.max(0, state.totals.removed - purged.size);
+    const wasSelecting = selectingRecent;
+    purgingHistory = false;
+    selectingRecent = false;
+    selectedRecent.clear();
+    renderRows();
+    if (wasSelecting && !$('#visao-geral').hidden) (selectRecent.hidden ? $('#recent-title') : selectRecent).focus();
+    feedback(batch ? 'Publicações apagadas do histórico.' : 'Publicação apagada do histórico.');
+  } catch (error) {
+    if (!goToLogin(error)) {
+      feedback(error.message, true);
+      if (error.status === 409) await loadReleases();
+    }
+  } finally {
+    purgingHistory = false;
+    selectRecent.disabled = false;
+    recentList.querySelectorAll('input').forEach(input => { input.disabled = false; });
+    updateRecentSelection();
+  }
 }
 
 function metric(label, value) {
@@ -136,12 +282,13 @@ $('#filters').addEventListener('click', event => {
   renderRows();
 });
 
-function confirmPublish({ title, message, preview, action }) {
+function confirmPublish({ title, message, preview, action, destructive = false }) {
   if (dialog.open) return Promise.resolve(false);
   $('#confirm-title').textContent = title;
   $('#confirm-text').textContent = message;
   $('#confirm-preview').textContent = preview;
   $('#confirm-yes').textContent = action;
+  $('#confirm-yes').classList.toggle('purge-confirm', destructive);
   return new Promise(resolve => {
     dialog.addEventListener('close', () => resolve(dialog.returnValue === 'accept'), { once: true });
     dialog.returnValue = '';

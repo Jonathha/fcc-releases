@@ -33,3 +33,13 @@ progress::-webkit-progress-value{background:var(--primary);border-radius:1rem}
 @media(max-width:960px){.dashboard{grid-template-columns:13rem minmax(0,1fr)}.update-row{grid-template-columns:minmax(0,1fr)}.row-actions{justify-content:flex-start}}
 @media(max-width:750px){.dashboard{display:block}.side{height:auto;position:static;padding:1rem}.side-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding-bottom:0}.side-nav a{justify-content:flex-start;padding:.5rem;gap:.4rem}.side-nav svg{display:block}.work{padding-top:.8rem}.work-bar{margin-bottom:1.2rem}.pulse span{font-size:.9rem}.pulse a,.pulse small{font-size:.78rem}.pulse>div:first-child{padding-right:.7rem}.pair{grid-template-columns:1fr}}
 @media(max-width:400px){.side-nav a{font-size:.8rem}.pager{gap:.3rem;font-size:.83rem}.pager .button{padding:.42rem .58rem}.pulse{padding:1rem}.pulse strong{overflow-wrap:anywhere}}
+
+.recent-actions,#recent-selection{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.65rem}
+#recent-selection{padding:.75rem;border:1px solid var(--line);border-radius:12px;background:var(--tint)}
+#recent-list .recent-purgable{touch-action:pan-y;-webkit-touch-callout:none}
+#recent-list .recent-purgable :is(h3,.history-meta,p){user-select:none}
+#recent-list .recent-picked{background:var(--tint);border-radius:10px;box-shadow:0 0 0 5px var(--tint)}
+.recent-check{display:flex;width:max-content;max-width:100%;align-items:center;gap:.55rem;margin-top:.55rem;min-height:44px;cursor:pointer}
+.recent-check input{width:1.15rem;min-height:0;height:1.15rem;margin:0;accent-color:var(--primary)}
+#confirm-yes.purge-confirm{background:var(--alert);border-color:var(--alert);color:#fff}
+#confirm-yes.purge-confirm:hover{background:#782832;border-color:#782832}
