@@ -20,7 +20,7 @@ export async function setup(db) {
 const repo = "https://api.github.com/repos/Jonathha/free-claude-code";
 const headers = token => ({"User-Agent":"FCC-Releases", Accept:"application/vnd.github+json",
   "X-GitHub-Api-Version":"2026-03-10", Authorization:"Bearer "+token, "Content-Type":"application/json"});
-let cached;
+let cached, workflowCheck;
 export const connected = env => !!(env.GITHUB_APP_ID && env.GITHUB_INSTALLATION_ID && env.GITHUB_APP_KEY);
 async function access(env, fetcher) {
   assert(connected(env),503,"Configure o GitHub App no Worker para gerar APKs.");
@@ -69,24 +69,29 @@ export async function builds(env,fetcher) {
     EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=s.code AND r.apk_sha256=s.hash AND r.removed_at IS NULL AND r.publish_key GLOB 'hosted:*') AS live
     FROM staged s JOIN built_apks b ON b.version_code=s.code AND b.sha256=s.hash ORDER BY s.code DESC`).all();
   const {results:jobs} = await db.prepare("SELECT * FROM jobs ORDER BY created DESC LIMIT 20").all();
+  const configured = connected(env);
   let error;
-  if (connected(env) && jobs.length) {
+  if (configured) {
     try {
       const token = await access(env,fetcher);
-      const response = await fetcher(repo+"/actions/workflows/git-runtime.yml/runs?event=workflow_dispatch&branch=main&per_page=100",
-        {headers:headers(token),redirect:"error"});
-      assert(response.ok,502,"Falha na consulta.");
-      const runs = (await response.json()).workflow_runs;
-      for (const job of jobs) {
-        const run = runs.find(r => job.run ? String(r.id)===job.run : r.display_title==="FCC release "+job.code && Date.parse(r.created_at)>=job.created*1000-5000);
-        job.status = run?.conclusion ?? run?.status ?? "unknown";
-        if (run?.status==="completed" || (!run && Date.now()/1000-job.created>21600)) {
-          await db.prepare("DELETE FROM jobs WHERE code=? AND created=?").bind(job.code,job.created).all();
+      if (jobs.length || workflowCheck?.token!==token || workflowCheck.until<=Date.now()) {
+        const response = await fetcher(repo+"/actions/workflows/git-runtime.yml/runs?event=workflow_dispatch&branch=main&per_page="+(jobs.length?100:1),
+          {headers:headers(token),redirect:"error"});
+        assert(response.ok,502,"Falha na consulta.");
+        const runs = (await response.json()).workflow_runs;
+        assert(Array.isArray(runs),502,"Resposta do GitHub inválida.");
+        workflowCheck = {token,until:Date.now()+60000};
+        for (const job of jobs) {
+          const run = runs.find(r => job.run ? String(r.id)===job.run : r.display_title==="FCC release "+job.code && Date.parse(r.created_at)>=job.created*1000-5000);
+          job.status = run?.conclusion ?? run?.status ?? "unknown";
+          if (run?.status==="completed" || (!run && Date.now()/1000-job.created>21600)) {
+            await db.prepare("DELETE FROM jobs WHERE code=? AND created=?").bind(job.code,job.created).all();
+          }
         }
       }
-    } catch {error="Não foi possível consultar o GitHub App.";}
+    } catch {workflowCheck=undefined;error="Não foi possível consultar o GitHub App.";}
   }
-  return {files,jobs,connected:connected(env),error};
+  return {files,jobs,connected:configured&&!error,error};
 }
 
 const chunkSize = 32*1024*1024;
