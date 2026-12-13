@@ -11,18 +11,22 @@ function fields(bytes) {
     const type=bytes[at++];
     let tag=type&31;
     if (tag===31) {
+      assert(bytes[at]!==0x80,403,"Tag inválida.");
       tag=0;
       do {
         assert(at<bytes.length && tag<65536,403,"Tag inválida.");
         tag=tag*128+(bytes[at++]&127);
       } while (bytes[at-1]&128);
+      assert(tag>=31,403,"Tag inválida.");
     }
+    assert(at<bytes.length,403,"Comprimento ausente.");
     let size=bytes[at++];
     if (size&128) {
       const n=size&127;
-      assert(n>0 && n<=3,403,"Comprimento inválido.");
+      assert(n>0 && n<=3 && at+n<=bytes.length && bytes[at]!==0,403,"Comprimento inválido.");
       size=0;
       for(let i=0;i<n;i++) size=size*256+bytes[at++];
+      assert(size>=128,403,"Comprimento inválido.");
     }
     assert(at+size<=bytes.length && result.length<256,403,"Certificado inválido.");
     result.push({type,tag,data:bytes.subarray(at,at+size)});
@@ -40,6 +44,27 @@ function extension(cert) {
     const seq=children(item);
     if(seq[0].data.toString("hex")==="2b06010401d679020111")return children(children(seq.at(-1))[0]);
   }
+}
+
+function verifyBoot(hardware) {
+  const malformed="RootOfTrust inválido.";
+  assert(hardware?.type===0x30,403,malformed);
+  const roots=children(hardware).filter(field=>field.tag===704);
+  assert(roots.length===1 && roots[0].type===0xbf,403,malformed);
+  const wrapped=children(roots[0]);
+  assert(wrapped.length===1 && wrapped[0].type===0x30,403,malformed);
+  const boot=children(wrapped[0]);
+  // Android's older three-field sequence omits verifiedBootHash.
+  assert(boot.length===3 || boot.length===4,403,malformed);
+  const [key,locked,state,hash]=boot;
+  const digestField=field=>field.type===0x04 && field.data.length>0;
+  assert(digestField(key) && (!hash || digestField(hash)),403,malformed);
+  assert(locked.type===0x01 && locked.data.length===1,403,malformed);
+  assert(state.type===0x0a && state.data.length===1,403,malformed);
+
+  // Match android/keyattestation Extension.kt: a one-byte ASN.1 BOOLEAN
+  // can encode true with any nonzero byte. VERIFIED is still exactly 0.
+  assert(locked.data[0]!==0 && state.data[0]===0,403,"Inicialização não verificada.");
 }
 
 let trust;
@@ -78,9 +103,7 @@ async function attest(chain,env,fetcher,identity,code) {
   const leaf=certs[0], desc=extension(leaf);
   assert(!leaf.ca && leaf.publicKey.asymmetricKeyType==="ec" && desc && [1,2].includes(num(desc[1])) && [1,2].includes(num(desc[3])),403,"Chave sem proteção de hardware.");
   assert(desc[4].data.toString("hex")===await digest(enc.encode("fcc-device-v1:"+identity)),403,"Vínculo inválido.");
-  const auth=children(desc[7]);
-  const boot=children(children(auth.find(x=>x.tag===704))[0]);
-  assert(num(boot[1])===255 && num(boot[2])===0,403,"Inicialização não verificada.");
+  verifyBoot(desc[7]);
   const app=children(children(children(children(desc[6]).find(x=>x.tag===709))[0])[0]);
   const packages=children(app[0]), signatures=children(app[1]);
   const pkg=children(packages[0]);

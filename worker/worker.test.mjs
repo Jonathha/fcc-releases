@@ -713,7 +713,7 @@ test("legacy single-object R2 deletion disables its public download",async()=>{
 });
 
 // Synthetic Android extension, real X.509 chain and ECDSA signatures. No device or Google calls.
-async function syntheticChain(t,identity){
+async function syntheticChain(t,identity,code){
   const {execFileSync}=await import("node:child_process");
   const {mkdtempSync,writeFileSync,rmSync}=await import("node:fs");
   const {tmpdir}=await import("node:os");
@@ -723,66 +723,120 @@ async function syntheticChain(t,identity){
   const hex=n=>n.toString(16).padStart(2,"0");
   const der=(tag,data)=>{
     const n=data.length/2;
-    assert(n<256);
-    return tag+(n>=128?"81":"")+hex(n)+data;
+    assert(Number.isInteger(n)&&n<65536);
+    const size=n>255?"82"+hex(n>>8)+hex(n&255):n>=128?"81"+hex(n):hex(n);
+    return tag+size+data;
   };
   const seq=value=>der("30",value),oct=value=>der("04",value);
-  const pkg=seq(oct(Buffer.from("com.aistudio.freeclaudecode.qx7mwp").toString("hex"))+"020106");
-  const app=seq(der("31",pkg)+der("31",oct(SIGNER)));
-  const boot=seq(oct("00".repeat(32))+"0101ff0a0100"+oct("00".repeat(32)));
+  const appId=oct(Buffer.from("com.aistudio.freeclaudecode.qx7mwp").toString("hex"));
+  const pkg=seq(appId+der("02",hex(code)));
   const challenge=await digest(enc.encode("fcc-device-v1:"+identity));
-  const desc=seq("0201030a01010201040a0101"+oct(challenge)+"0400"+
-    seq(der("bf8545",oct(app)))+seq(der("bf8540",boot)));
-  writeFileSync(cwd+"/ext","basicConstraints=CA:FALSE\n1.3.6.1.4.1.11129.2.1.17=DER:"+desc+"\n");
   const key=["-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1","-nodes"];
   openssl("req","-x509",...key,"-subj","/CN=LocalRoot","-addext","basicConstraints=critical,CA:TRUE","-keyout","ca.key","-out","ca.pem");
   openssl("req","-new",...key,"-subj","/CN=Phone","-keyout","leaf.key","-out","leaf.csr");
-  openssl("x509","-req","-in","leaf.csr","-CA","ca.pem","-CAkey","ca.key","-set_serial","2","-extfile","ext","-out","leaf.pem");
-  return {root:readFileSync(cwd+"/ca.pem","utf8"),key:readFileSync(cwd+"/leaf.key"),
-    chain:["leaf","ca"].map(name=>openssl("x509","-in",name+".pem","-outform","DER").toString("base64"))};
+  const ca=openssl("x509","-in","ca.pem","-outform","DER").toString("base64");
+  let serial=1;
+  function issue({extension=true,hardware=true,locked="0101ff",state="0a0100",bootKey=oct("ab".repeat(32)),hash=oct("cd".repeat(32)),
+                  wrapper="30",tag="bf8540",duplicate=false,omit=false,signer=SIGNER,corrupt=false}={}){
+    const app=seq(der("31",pkg)+der("31",oct(signer)));
+    const boot=der(tag,der(wrapper,bootKey+locked+state+hash));
+    const level=hardware?"0a0101":"0a0100";
+    const desc=seq("020103"+level+"020104"+level+oct(challenge)+"0400"+
+      seq(der("bf8545",oct(app)))+seq(omit?"":duplicate?boot+boot:boot));
+    const attestation=extension?"1.3.6.1.4.1.11129.2.1.17=DER:"+desc+"\n":"";
+    writeFileSync(cwd+"/ext","basicConstraints=CA:FALSE\n"+attestation);
+    const leaf=openssl("x509","-req","-in","leaf.csr","-CA","ca.pem","-CAkey","ca.key",
+      "-set_serial",String(++serial),"-extfile","ext","-outform","DER");
+    if(corrupt)leaf[leaf.length-1]^=1;
+    return [leaf.toString("base64"),ca];
+  }
+  return {root:readFileSync(cwd+"/ca.pem","utf8"),key:readFileSync(cwd+"/leaf.key"),issue};
 }
 
-async function privateSix({env,request}){
+async function privateBuild({env,request},code=6){
   await request("/api/admin/builds",{auth:true});
   await env.DB.prepare("INSERT INTO built_apks(version_code,version_name,url,sha256,size,signer_sha256,commit_sha) VALUES(?,?,?,?,?,?,?)")
-    .bind(6,"OB6","urn:fcc:build:6:"+APK_HASH,APK_HASH,APK.length,SIGNER,COMMIT).all();
-  await env.DB.prepare("INSERT INTO staged VALUES(6,?,1,unixepoch())").bind(APK_HASH).all();
+    .bind(code,"OB"+code,"urn:fcc:build:"+code+":"+APK_HASH,APK_HASH,APK.length,SIGNER,COMMIT).all();
+  await env.DB.prepare("INSERT INTO staged VALUES(?,?,1,unixepoch())").bind(code,APK_HASH).all();
   await env.APK_STORE.put("releases/"+APK_HASH+"/0",APK,{});
 }
 
 test("first attestation, signed exit, reorder, legacy heartbeat and expiry",async t=>{
   const {sign}=await import("node:crypto");
-  const id="b".repeat(64), identity=[id,6,APK_HASH].join(":");
-  const {root,key,chain}=await syntheticChain(t,identity);
+  const code=7, id="b".repeat(64), identity=[id,code,APK_HASH].join(":");
+  const {root,key,issue}=await syntheticChain(t,identity,code);
+  const chain=issue();
   let unavailable=true;
-  const f=fixture(url=>{
+  const android=url=>{
     if(unavailable)throw Error("local outage");
     return Response.json(url.endsWith("/root")?[root]:{entries:{}});
-  });
-  const {request,env}=f;
-  await privateSix(f);
+  };
+  const f=fixture(android),{request,env}=f;
+  await privateBuild(f,code);
   const list=async(online=0)=>(await request("/api/admin/devices?online="+online,{auth:true})).json();
   const now=Date.now();
-  async function send(n,online,extra={}){
+  async function send(n,online,extra={},postPresence=request){
     const time=now+n, report=JSON.stringify({model:"Test",android:34,events:[],online});
     const message="fcc-presence-v2:"+identity+":"+time+":"+await digest(enc.encode(report));
     const signature=sign("sha256",Buffer.from(message),key).toString("base64");
-    return request("/api/v1/presence",{method:"POST",body:{id,code:6,hash:APK_HASH,time,report,signature,...extra}});
+    return postPresence("/api/v1/presence",{method:"POST",body:{id,code,hash:APK_HASH,time,report,signature,...extra}});
   }
   assert.equal((await send(0,true,{chain})).status,423);
   assert.equal((await list()).total,0);
-  await releaseOb(request,6);
+  await releaseOb(request,code);
   assert.equal((await send(0,true)).status,428);
-  for(const [extra,code] of [[{chain,hash:"d".repeat(64)},"P_APK"],[{chain:["bad","bad"]},"P_ATTEST"],[{chain},"P_SERVER"]]){
+  for(const [extra,error] of [[{chain,hash:"d".repeat(64)},"P_APK"],[{chain:["bad","bad"]},"P_ATTEST"],[{chain},"P_SERVER"]]){
     const r=await send(1,true,extra);
-    assert.equal(r.status,code==="P_SERVER"?503:403);
-    assert.deepEqual(await r.json(),{error:code});
+    assert.equal(r.status,error==="P_SERVER"?503:403);
+    assert.deepEqual(await r.json(),{error});
   }
   unavailable=false;
   const invalid=await send(2,true,{chain,signature:"AA=="});
   assert.equal(invalid.status,403);
   assert.deepEqual(await invalid.json(),{error:"P_SIG"});
   assert.equal((await list()).total,0);
+  // Isolate registrations so a previously accepted key cannot skip attestation.
+  const cases=[
+    ["locked, verified (DER)",{},200],
+    ["locked, verified (noncanonical true)",{locked:"010101"},200],
+    ["locked, verified (high bit, legacy three fields)",{locked:"010180",hash:""},200],
+    ["unlocked",{locked:"010100"}],
+    ["self-signed boot",{state:"0a0101"}],
+    ["unverified boot",{state:"0a0102"}],
+    ["failed boot",{state:"0a0103"}],
+    ["software-only attestation",{hardware:false}],
+    ["missing attestation extension",{extension:false}],
+    ["missing RootOfTrust",{omit:true}],
+    ["duplicate RootOfTrust",{duplicate:true}],
+    ["wrong tag class",{tag:"ff8540"}],
+    ["not a sequence",{wrapper:"04"}],
+    ["nonminimal tag",{tag:"bf808540"}],
+    ["nonminimal length",{locked:"018101ff"}],
+    ["wrong lock type",{locked:"0401ff"}],
+    ["empty lock",{locked:"0100"}],
+    ["oversized lock",{locked:"010200ff"}],
+    ["wrong boot state type",{state:"020100"}],
+    ["empty state",{state:"0a00"}],
+    ["oversized state",{state:"0a020000"}],
+    ["empty boot key",{bootKey:"0400"}],
+    ["wrong boot key type",{bootKey:"020101"}],
+    ["empty hash",{hash:"0400"}],
+    ["invalid certificate signature",{corrupt:true}],
+    ["wrong hash type",{hash:"020101"}],
+    ["extra field",{hash:"0401ab0500"}],
+    ["truncated hash",{hash:"0420ab"}],
+    ["different APK signer",{signer:"e".repeat(64)}]
+  ];
+  for(const [label,options,status=403] of cases)await t.test(label,async()=>{
+    const isolated=fixture(android);
+    await privateBuild(isolated,code);
+    await releaseOb(isolated.request,code);
+    const result=await send(3,true,{chain:issue(options)},isolated.request);
+    assert.equal(result.status,status);
+    if(status===403)assert.deepEqual(await result.json(),{error:"P_ATTEST"});
+    const row=await isolated.env.DB.prepare("SELECT count(*) n FROM devices").first();
+    assert.equal(row.n,status===200?1:0);
+  });
   assert.equal((await send(3,true,{chain})).status,200);
   assert.equal((await list(1)).count,1);
   assert.equal((await send(4,false)).status,200);
@@ -805,7 +859,7 @@ test("first attestation, signed exit, reorder, legacy heartbeat and expiry",asyn
   assert.equal((await send(10,false)).status,200);
   const time=now+11;
   const signature=sign("sha256",Buffer.from("fcc-presence-v1:"+identity+":"+time),key).toString("base64");
-  const legacy=await request("/api/v1/presence",{method:"POST",body:{id,code:6,hash:APK_HASH,time,signature}});
+  const legacy=await request("/api/v1/presence",{method:"POST",body:{id,code,hash:APK_HASH,time,signature}});
   assert.equal(legacy.status,200);
   assert.equal((await list()).online,1);
   assert.equal((await list()).total,1);
@@ -813,7 +867,7 @@ test("first attestation, signed exit, reorder, legacy heartbeat and expiry",asyn
 
 test("private 6, public 5 to 6 without presence, withdrawal and restricted audience",async()=>{
   const f=fixture(),{request,env}=f;
-  await privateSix(f);
+  await privateBuild(f);
   const offer=async code=>(await manifest(await request("/api/v1/update?protocol=4&versionCode="+code))).apk;
   const download=()=>request("/api/v1/apk/6/"+APK_HASH);
   const publish=scope=>request("/api/admin/releases",post({kind:"apk",delivery:"hosted",versionCode:6,title:"OB6",scope}));
@@ -867,7 +921,7 @@ test("upgrading keeps preexisting builds active without rewriting their policies
 
 test("pending and suspended OB cannot be published, resumed or activated by replay",async()=>{
   const f=fixture(),{request,env}=f;
-  await privateSix(f);
+  await privateBuild(f);
   const body={code:6,hash:APK_HASH};
   const manage=state=>request("/api/admin/obs",post({...body,state}));
   const offer={kind:"apk",versionCode:6,title:"OB6",delivery:"hosted"};
