@@ -56,50 +56,36 @@ async function authorities(fetcher) {
   return trust;
 }
 
-async function attest(chain,env,fetcher,identity,code,step) {
-  step("chain_input");
+async function attest(chain,env,fetcher,identity,code) {
   assert(Array.isArray(chain)&&chain.length>=2&&chain.length<=8,403,"Atestado ausente.");
-  step("certificate_decode");
   const certs=chain.map(s=>new X509Certificate(Buffer.from(s,"base64")));
   const {roots,revoked}=await authorities(fetcher).catch(()=>{
     throw new HttpError(503,"P_SERVER");
   });
-  step("trusted_root");
   const root=roots.find(x=>x.fingerprint256===certs.at(-1).fingerprint256);
   assert(root,403,"Raiz desconhecida.");
   let expires=Date.now()+30*86400000;
   for(let i=certs.length-1;i>=0;i--){
     const cert=certs[i], parent=certs[i+1];
-    step("revocation");
     const serial=cert.serialNumber.toLowerCase().replace(/^0+/,"");
     assert(!revoked[serial],403,"Certificado revogado.");
-    step("issuer_chain");
     if(parent)assert(parent.ca && cert.checkIssued(parent) && cert.verify(parent.publicKey),403,"Cadeia inválida.");
-    step("certificate_time");
     assert(Date.parse(cert.validFrom)<=Date.now(),403,"Certificado futuro.");
     expires=Math.min(expires,Date.parse(cert.validTo));
-    step("extension_position");
     if(i>0)assert(!extension(cert),403,"Atestado fora da folha.");
   }
-  step("certificate_time");
   assert(expires>Date.now(),403,"Atestado expirado.");
-  step("extension_decode");
   const leaf=certs[0], desc=extension(leaf);
-  step("hardware_key");
   assert(!leaf.ca && leaf.publicKey.asymmetricKeyType==="ec" && desc && [1,2].includes(num(desc[1])) && [1,2].includes(num(desc[3])),403,"Chave sem proteção de hardware.");
-  step("request_binding");
   assert(desc[4].data.toString("hex")===await digest(enc.encode("fcc-device-v1:"+identity)),403,"Vínculo inválido.");
-  step("verified_boot");
   const auth=children(desc[7]);
   const boot=children(children(auth.find(x=>x.tag===704))[0]);
   assert(num(boot[1])===255 && num(boot[2])===0,403,"Inicialização não verificada.");
-  step("app_identity");
   const app=children(children(children(children(desc[6]).find(x=>x.tag===709))[0])[0]);
   const packages=children(app[0]), signatures=children(app[1]);
   const pkg=children(packages[0]);
   assert(packages.length===1 && pkg[0].data.toString()==="com.aistudio.freeclaudecode.qx7mwp" && num(pkg[1])===code &&
     signatures.length===1 && signatures[0].data.toString("hex")===env.APK_CERT_SHA256,403,"Aplicativo não reconhecido.");
-  step("key_export");
   return {key:leaf.publicKey.export({type:"spki",format:"pem"}),expires};
 }
 
@@ -125,14 +111,11 @@ export async function heartbeat(env,body,fetcher) {
       UNION ALL SELECT 1 FROM release_identities WHERE code=? AND hash=? LIMIT 1`)
       .bind(code,hash,env.APK_CERT_SHA256,code,hash,code,hash).first();
     assert(known,403,"P_APK");
-    let failedStep="chain_input";
     try {
-      ({key,expires}=await attest(body.chain,env,fetcher,identity,code,step=>{failedStep=step;}));
+      ({key,expires}=await attest(body.chain,env,fetcher,identity,code));
     } catch(e) {
       if(e instanceof HttpError && e.status>=500)throw e;
       if(e.code==="ERR_METHOD_NOT_IMPLEMENTED" || e.code==="ERR_NOT_IMPLEMENTED")throw new HttpError(503,"P_SERVER");
-      // Temporary private diagnostic; stops emitting automatically at 20:00 UTC.
-      if(Date.now()<Date.UTC(2026,11,13,20))console.warn("FCC_ATTEST_DIAG",failedStep);
       throw new HttpError(403,"P_ATTEST");
     }
     assert(typeof body.signature==="string" && valid(message,body.signature,key),403,"P_SIG");
