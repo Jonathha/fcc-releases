@@ -27,9 +27,17 @@ export async function transfer(req,db,hash,file,headers){
       throw new HttpError(429,"Limite de três downloads em 20 minutos.",Math.max(1,Math.ceil((t-cut)/1000)));
     }
   }
+  const body=fileRange(file,start,end,async()=>{
+    if(end===size-1 && (!start || resumed))await db.prepare("UPDATE transfers SET complete=1 WHERE ticket=?").bind(ticket).all();
+  });
+  return new Response(body,{status:range?206:200,headers:{...headers,"Content-Length":String(end-start+1),
+    "X-FCC-Transfer":ticket,"Accept-Ranges":"bytes",...(range?{"Content-Range":`bytes ${start}-${end}/${size}`}:{})}});
+}
+
+function fileRange(file,start,end,onComplete){
   const reader=file.body.getReader();
   let offset=file.offset||0;
-  const body=new ReadableStream({
+  return new ReadableStream({
     async pull(controller){
       while(offset<=end){
         const {done,value}=await reader.read();
@@ -40,12 +48,36 @@ export async function transfer(req,db,hash,file,headers){
       }
       if(offset>end){
         await reader.cancel();
-        if(end===size-1 && (!start || resumed))await db.prepare("UPDATE transfers SET complete=1 WHERE ticket=?").bind(ticket).all();
+        await onComplete?.();
         controller.close();
       }
     },
     cancel(reason){return reader.cancel(reason);}
   });
-  return new Response(body,{status:range?206:200,headers:{...headers,"Content-Length":String(end-start+1),
-    "X-FCC-Transfer":ticket,"Accept-Ranges":"bytes",...(range?{"Content-Range":`bytes ${start}-${end}/${size}`}:{})}});
+}
+
+function privateBody(body,length){
+  if(typeof FixedLengthStream==="undefined")return body;
+  // Workers derive Content-Length from the stream rather than the supplied header.
+  const fixed=new FixedLengthStream(length);
+  body.pipeTo(fixed.writable).catch(()=>{});
+  return fixed.readable;
+}
+
+export async function privateTransfer(range,file,headers){
+  const size=file.size;
+  if(!range)return new Response(privateBody(file.body,size),{headers:{...headers,"Content-Length":String(size),"Accept-Ranges":"bytes"}});
+  const match=/^bytes=(\d*)-(\d*)$/.exec(range);
+  const from=match?.[1],to=match?.[2];
+  const first=from?Number(from):Math.max(0,size-Number(to));
+  const last=from&&to?Math.min(Number(to),size-1):size-1;
+  const valid=match&&(from||Number(to)>0)&&Number.isSafeInteger(Number(from||to))
+    && (!to||Number.isSafeInteger(Number(to))) && first<=last;
+  if(!valid){
+    await file.body.cancel();
+    return new Response(null,{status:416,headers:{...headers,"Content-Range":"bytes */"+size,"Accept-Ranges":"bytes"}});
+  }
+  const length=last-first+1;
+  return new Response(privateBody(fileRange(file,first,last),length),{status:206,headers:{...headers,"Accept-Ranges":"bytes",
+    "Content-Length":String(length),"Content-Range":`bytes ${first}-${last}/${size}`}});
 }

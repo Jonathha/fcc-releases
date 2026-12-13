@@ -1,5 +1,5 @@
 import {operations,removeOb,workflow} from "./operations.mjs";
-import {transfer} from "./transfers.mjs";
+import {privateTransfer,transfer} from "./transfers.mjs";
 import {siteUpdateStatus,requestSiteUpdate} from "./site-update.mjs";
 import {setup,dispatch,builds,removeR2,receivePart,registerArtifact,attachLink,stagedFile,changeRelease} from "./distribution.mjs";
 import {heartbeat,dashboard,sourceHash} from "./presence.mjs";
@@ -124,10 +124,13 @@ export function makeHandler(fetcher=fetch) {
         }
         const download=/^\/api\/admin\/download\/(\d+)\/([a-f0-9]{64})$/.exec(p);
         if(download && m==="GET"){
-          const file=await stagedFile(env,queryInt(download[1],1),download[2],true);
+          const etag='"'+download[2]+'"',ifRange=req.headers.get("If-Range");
+          const range=!ifRange||ifRange===etag?req.headers.get("Range"):null;
+          const offset=Number(/^bytes=(\d+)-/.exec(range)?.[1]||0);
+          const file=await stagedFile(env,queryInt(download[1],1),download[2],true,0,"",Number.isSafeInteger(offset)?offset:0);
           assert(file,404,"APK indisponível.");
-          return new Response(file.body,{headers:{...RESPONSE_HEADERS,"Content-Type":"application/vnd.android.package-archive",
-            "Content-Disposition":'attachment; filename="fcc-'+download[1]+'.apk"',"Cache-Control":"private, no-store"}});
+          return await privateTransfer(range,file,{...RESPONSE_HEADERS,"Content-Type":"application/vnd.android.package-archive",
+            "Content-Disposition":'attachment; filename="fcc-'+download[1]+'.apk"',"Cache-Control":"private, no-store","ETag":etag});
         }
         if(p==="/api/admin/apk/builds"){
           if(m!=="GET")throw method();

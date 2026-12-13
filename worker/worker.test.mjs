@@ -362,6 +362,36 @@ test("deleting one OB hides only that record and keeps its APK, publication and 
   assert.equal((await request("/api/v1/apk/133/"+APK_HASH)).status,404);
 });
 
+test("private APK downloads resume using browser ranges and keep admin access",async()=>{
+  const {env,request}=fixture();
+  const route="/api/admin/download/133/"+APK_HASH;
+  await request("/api/admin/builds",{auth:true});
+  await env.DB.prepare("INSERT INTO built_apks(version_code,version_name,url,sha256,size,signer_sha256,commit_sha) VALUES(?,?,?,?,?,?,?)")
+    .bind(133,"OB55","urn:fcc:build:133:"+APK_HASH,APK_HASH,APK.length,SIGNER,COMMIT).all();
+  await env.DB.prepare("INSERT INTO staged VALUES(?,?,1,unixepoch())").bind(133,APK_HASH).all();
+  await env.APK_STORE.put("releases/"+APK_HASH+"/0",APK,{});
+
+  assert.equal((await request(route,{headers:{Range:"bytes=7-"}})).status,401);
+  const resumed=await request(route,{auth:true,headers:{Range:"bytes=7-"}});
+  assert.equal(resumed.status,206);
+  assert.equal(resumed.headers.get("Accept-Ranges"),"bytes");
+  assert.equal(resumed.headers.get("Content-Range"),"bytes 7-"+(APK.length-1)+"/"+APK.length);
+  assert.equal(resumed.headers.get("Content-Length"),String(APK.length-7));
+  assert.equal(resumed.headers.get("ETag"),'"'+APK_HASH+'"');
+  assert.equal(await resumed.text(),dec.decode(APK.slice(7)));
+  const suffix=await request(route,{auth:true,headers:{Range:"bytes=-4"}});
+  assert.equal(suffix.status,206);
+  assert.equal(await suffix.text(),dec.decode(APK.slice(-4)));
+  const invalid=await request(route,{auth:true,headers:{Range:"bytes="+APK.length+"-"}});
+  assert.equal(invalid.status,416);
+  assert.equal(invalid.headers.get("Content-Range"),"bytes */"+APK.length);
+  const full=await request(route,{auth:true,headers:{Range:"bytes=7-","If-Range":'"stale"'}});
+  assert.equal(full.status,200);
+  assert.equal(full.headers.get("Content-Length"),String(APK.length));
+  assert.equal(await full.text(),dec.decode(APK));
+  assert.equal((await env.DB.prepare("SELECT count(*) n FROM transfers").first()).n,0);
+});
+
 test("signed reports, ban/unban, scoped filtering, cursor and replay protection",async()=>{
   const {env,request}=fixture();
   const id="d".repeat(64),now=Date.now();
