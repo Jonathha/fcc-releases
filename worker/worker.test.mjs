@@ -399,7 +399,8 @@ test("automatic build code, signed GitHub events, no GitHub reads for normal ref
   Object.assign(env,{GITHUB_APP_ID:"1",GITHUB_INSTALLATION_ID:"2",WORKFLOW_SECRET:"test",
     GITHUB_APP_KEY:generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"})});
   await request("/api/admin/builds",{auth:true});
-  await env.DB.prepare("INSERT INTO jobs VALUES(132,'prev','1',unixepoch())").all();
+  await env.DB.prepare("INSERT INTO jobs VALUES(131,'prev','1',unixepoch())").all();
+  await env.DB.prepare("INSERT INTO release_identities VALUES(?,?,?)").bind(132,APK_HASH,1).all();
   let calls=0;
   const github=async(url,init)=>{
     calls++;

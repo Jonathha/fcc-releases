@@ -53,9 +53,14 @@ export async function dispatch(env, body, fetcher) {
   assert(!/[\r\n\t]/.test(name),400,"Nome inválido.");
   const method=body.method??"r2";
   assert(method==="r2",400,"Novas compilações são enviadas apenas ao R2. Atualize o painel.");
-  const next=await env.DB.prepare(`SELECT max(v)+1 code FROM (SELECT 1 v UNION ALL SELECT max(code) FROM jobs
-    UNION ALL SELECT max(version_code) FROM built_apks UNION ALL SELECT max(apk_version) FROM releases
-    UNION ALL SELECT max(code) FROM release_identities UNION ALL SELECT max(code) FROM devices)`).first();
+  // D1 limits compound SELECTs to five terms; compare individual maxima instead.
+  const next=await env.DB.prepare(`SELECT max(1,
+    coalesce((SELECT max(code) FROM jobs),1),
+    coalesce((SELECT max(version_code) FROM built_apks),1),
+    coalesce((SELECT max(apk_version) FROM releases),1),
+    coalesce((SELECT max(code) FROM release_identities),1),
+    coalesce((SELECT max(code) FROM devices),1)
+  )+1 code`).first();
   const code=int(body.versionCode??next.code,next.code,999999999);
   const db = env.DB;
   assert(!await db.prepare("SELECT 1 FROM built_apks WHERE version_code=?").bind(code).first(),409,"Este código já tem um APK assinado. Escolha outro.");
