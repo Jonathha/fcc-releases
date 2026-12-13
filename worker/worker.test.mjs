@@ -795,14 +795,22 @@ test("first attestation, signed exit, reorder, legacy heartbeat and expiry",asyn
   assert.equal(invalid.status,403);
   assert.deepEqual(await invalid.json(),{error:"P_SIG"});
   assert.equal((await list()).total,0);
+  const unlocked={locked:"010100",state:"0a0102",bootKey:"0420"+"00".repeat(32)};
   // Isolate registrations so a previously accepted key cannot skip attestation.
   const cases=[
     ["locked, verified (DER)",{},200],
     ["locked, verified (noncanonical true)",{locked:"010101"},200],
     ["locked, verified (high bit, legacy three fields)",{locked:"010180",hash:""},200],
-    ["unlocked",{locked:"010100"}],
+    ["unlocked with verified boot",{locked:"010100"},200],
+    ["unlocked Android (ORANGE)",unlocked,200],
+    ["unlocked, failed boot",{...unlocked,state:"0a0103"}],
+    ["unlocked, unknown boot state",{...unlocked,state:"0a0104"}],
+    ["unlocked, invalid state type",{...unlocked,state:"020102"}],
+    ["unlocked, wrong APK signer",{...unlocked,signer:"e".repeat(64)}],
+    ["unlocked, software-only",{...unlocked,hardware:false}],
+    ["unlocked, invalid certificate signature",{...unlocked,corrupt:true}],
     ["self-signed boot",{state:"0a0101"}],
-    ["unverified boot",{state:"0a0102"}],
+    ["locked, unverified boot",{state:"0a0102"}],
     ["failed boot",{state:"0a0103"}],
     ["software-only attestation",{hardware:false}],
     ["missing attestation extension",{extension:false}],
@@ -837,7 +845,11 @@ test("first attestation, signed exit, reorder, legacy heartbeat and expiry",asyn
     const row=await isolated.env.DB.prepare("SELECT count(*) n FROM devices").first();
     assert.equal(row.n,status===200?1:0);
   });
-  assert.equal((await send(3,true,{chain})).status,200);
+  const invalidUnlocked=await send(2,true,{chain:issue(unlocked),signature:"AA=="});
+  assert.equal(invalidUnlocked.status,403);
+  assert.deepEqual(await invalidUnlocked.json(),{error:"P_SIG"});
+  assert.equal((await list()).total,0);
+  assert.equal((await send(3,true,{chain:issue(unlocked)})).status,200);
   assert.equal((await list(1)).count,1);
   assert.equal((await send(4,false)).status,200);
   assert.equal((await list(1)).count,0);

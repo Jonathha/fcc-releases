@@ -139,7 +139,12 @@ considera online o dispositivo visto nos últimos 150 segundos. A identidade
 é um hash do ID Android por app e perfil. O painel conta IDs verificados,
 que podem mudar após uma restauração. O D1 guarda a última atividade,
 a versão, o hash do APK e a chave pública. A validação exige atestado de
-hardware confiável, inicialização verificada e certificado do app oficial.
+hardware confiável, certificado do app oficial e assinatura da presença.
+O Worker aceita boot verificado ou o estado Android UNVERIFIED (laranja)
+com bootloader desbloqueado no próprio atestado. Neste último caso o
+sistema operacional pode ter sido modificado. O cadastro não comprova
+que o sistema está íntegro. Falha de boot, estado desconhecido, atestado
+somente de software ou cadeia inválida impedem o cadastro.
 Versões antigas sem presença e aparelhos sem atestado aceito não entram
 na contagem. O alcance padrão continua disponível para esses aparelhos.
 

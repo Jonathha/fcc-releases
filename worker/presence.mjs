@@ -62,9 +62,12 @@ function verifyBoot(hardware) {
   assert(locked.type===0x01 && locked.data.length===1,403,malformed);
   assert(state.type===0x0a && state.data.length===1,403,malformed);
 
-  // Match android/keyattestation Extension.kt: a one-byte ASN.1 BOOLEAN
-  // can encode true with any nonzero byte. VERIFIED is still exactly 0.
-  assert(locked.data[0]!==0 && state.data[0]===0,403,"Inicialização não verificada.");
+  // Android reports an unlocked bootloader as UNVERIFIED (ORANGE).
+  // Only the signed hardware extension can establish this exception.
+  const deviceLocked=locked.data[0]!==0;
+  const verified=state.data[0]===0;
+  const unlockedBoot=!deviceLocked && state.data[0]===2;
+  assert(verified || unlockedBoot,403,"Estado de inicialização não permitido.");
 }
 
 let trust;
