@@ -1,7 +1,9 @@
+import {apkSource,inspectLink} from "./apk-source.mjs";
 import {sign} from "node:crypto";
 import {assert, int, string, enc, base64url, HttpError, apkInput, safeHash} from "./policy.mjs";
 import {verifiedBuild} from "./build-proof.mjs";
 
+import {schema,recordRun} from "./operations.mjs";
 const initialized = new WeakMap();
 export async function setup(db) {
   if (!initialized.has(db)) {
@@ -12,6 +14,7 @@ export async function setup(db) {
       "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, code INTEGER NOT NULL, hash TEXT NOT NULL, public_key TEXT NOT NULL, seen INTEGER NOT NULL, signed INTEGER NOT NULL, expires INTEGER NOT NULL)",
       "CREATE INDEX IF NOT EXISTS device_seen ON devices(seen DESC,id)",
       "CREATE TABLE IF NOT EXISTS jobs (code INTEGER PRIMARY KEY, name TEXT NOT NULL, run TEXT, created INTEGER NOT NULL)",
+      ...schema
     ];
     initialized.set(db, db.batch(sql.map(s => db.prepare(s))).catch(e => {initialized.delete(db); throw e;}));
   }
@@ -21,7 +24,7 @@ export async function setup(db) {
 const repo = "https://api.github.com/repos/Jonathha/free-claude-code";
 const headers = token => ({"User-Agent":"FCC-Releases", Accept:"application/vnd.github+json",
   "X-GitHub-Api-Version":"2026-03-10", Authorization:"Bearer "+token, "Content-Type":"application/json"});
-let cached, workflowCheck;
+let cached;
 export const connected = env => !!(env.GITHUB_APP_ID && env.GITHUB_INSTALLATION_ID && env.GITHUB_APP_KEY);
 async function access(env, fetcher) {
   assert(connected(env),503,"Configure o GitHub App no Worker para gerar APKs.");
@@ -46,17 +49,32 @@ async function access(env, fetcher) {
 }
 
 export async function dispatch(env, body, fetcher) {
-  const code = int(body.versionCode,2,999999999), name = string(body.versionName,1,50);
+  const name=string(body.ob??body.versionName,1,50);
+  assert(!/[\r\n\t]/.test(name),400,"Nome inválido.");
+  const method=body.method??"r2";
+  assert(["external","r2"].includes(method),400,"Distribuição inválida.");
+  const next=await env.DB.prepare(`SELECT max(v)+1 code FROM (SELECT 1 v UNION ALL SELECT max(code) FROM jobs
+    UNION ALL SELECT max(version_code) FROM built_apks UNION ALL SELECT max(apk_version) FROM releases
+    UNION ALL SELECT max(code) FROM release_identities UNION ALL SELECT max(code) FROM devices)`).first();
+  const code=int(body.versionCode??next.code,next.code,999999999);
   const db = env.DB;
   assert(!await db.prepare("SELECT 1 FROM built_apks WHERE version_code=?").bind(code).first(),409,"Este código já tem um APK assinado. Escolha outro.");
   const token = await access(env,fetcher);
-  const lock = await db.prepare("INSERT OR IGNORE INTO jobs(code,name,created) VALUES (?,?,unixepoch()) RETURNING code").bind(code,name).first();
-  assert(lock,409,"Já existe uma solicitação para este código. Atualize a lista.");
-  const result = await fetcher(repo+"/actions/workflows/git-runtime.yml/dispatches",{
+  const [lock]=await db.batch([
+    db.prepare("INSERT OR IGNORE INTO jobs(code,name,created) VALUES (?,?,unixepoch()) RETURNING code").bind(code,name),
+    db.prepare("INSERT OR IGNORE INTO build_events VALUES(?,?,'queued',NULL,0)").bind(code,method)
+  ]);
+  assert(lock.results.length,409,"Já existe uma solicitação para este código. Atualize a lista.");
+  let result;
+  try { result = await fetcher(repo+"/actions/workflows/git-runtime.yml/dispatches",{
     method:"POST",headers:headers(token),redirect:"error",
-    body:JSON.stringify({ref:"main",inputs:{build_release:"true",release_version_code:String(code),release_version_name:name}})});
+    body:JSON.stringify({ref:"main",inputs:{build_release:"true",release_version_code:String(code),release_version_name:name,delivery:method,run_updater_tests:"true"}})});
+  } catch {
+    await db.prepare("UPDATE build_events SET status='unknown' WHERE code=? AND status='queued'").bind(code).all();
+    throw new HttpError(502,"Envio sem confirmação. Consulte a execução antes de gerar outro APK.");
+  }
   if (!result.ok) {
-    await db.prepare("DELETE FROM jobs WHERE code=? AND run IS NULL").bind(code).all();
+    await db.prepare("UPDATE build_events SET status='failure' WHERE code=?").bind(code).all();
     const github = result.status===422 ? await result.json().catch(()=>null) : null;
     const detail = typeof github?.message==="string"
       ? github.message.split(token).join("[oculto]").replace(/\s+/g," ").trim().slice(0,240) : "";
@@ -67,35 +85,34 @@ export async function dispatch(env, body, fetcher) {
   return {requested:true,run:id??null};
 }
 
-export async function builds(env,fetcher) {
+export async function builds(env,fetcher,sync=false) {
   const db = env.DB;
   const {results:files} = await db.prepare(`SELECT s.code,s.hash,s.ready,b.version_name AS name,b.size,
-    EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=s.code AND r.apk_sha256=s.hash AND r.removed_at IS NULL AND r.publish_key GLOB 'hosted:*') AS live
+    EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=s.code AND r.apk_sha256=s.hash AND r.removed_at IS NULL AND r.publish_key GLOB 'hosted:*' AND NOT EXISTS(SELECT 1 FROM ob_policy o WHERE o.code=s.code AND o.hash=s.hash AND o.state<>'active')) AS live
     FROM staged s JOIN built_apks b ON b.version_code=s.code AND b.sha256=s.hash ORDER BY s.code DESC`).all();
-  const {results:jobs} = await db.prepare("SELECT * FROM jobs ORDER BY created DESC LIMIT 20").all();
+  const {results:jobs} = await db.prepare("SELECT j.*,e.method,e.status,json_extract(o.metadata,'$.location') location FROM jobs j LEFT JOIN build_events e USING(code) LEFT JOIN ob_policy o ON o.code=j.code AND e.method='external' AND o.hash=(SELECT sha256 FROM built_apks WHERE version_code=j.code) ORDER BY j.code DESC LIMIT 30").all();
   const configured = connected(env);
   let error;
-  if (configured) {
+  const pending=jobs.filter(j=>!files.some(f=>f.code===j.code)&&(!j.status||["unknown","queued","requested","in_progress","waiting","pending"].includes(j.status)));
+  if (configured && sync && pending.length) {
     try {
       const token = await access(env,fetcher);
-      if (jobs.length || workflowCheck?.token!==token || workflowCheck.until<=Date.now()) {
-        const response = await fetcher(repo+"/actions/workflows/git-runtime.yml/runs?event=workflow_dispatch&branch=main&per_page="+(jobs.length?100:1),
-          {headers:headers(token),redirect:"error"});
-        assert(response.ok,502,"Falha na consulta.");
-        const runs = (await response.json()).workflow_runs;
-        assert(Array.isArray(runs),502,"Resposta do GitHub inválida.");
-        workflowCheck = {token,until:Date.now()+60000};
-        for (const job of jobs) {
-          const run = runs.find(r => job.run ? String(r.id)===job.run : r.display_title==="FCC release "+job.code && Date.parse(r.created_at)>=job.created*1000-5000);
-          job.status = run?.conclusion ?? run?.status ?? "unknown";
-          if (run?.status==="completed" || (!run && Date.now()/1000-job.created>21600)) {
-            await db.prepare("DELETE FROM jobs WHERE code=? AND created=?").bind(job.code,job.created).all();
-          }
+      const response = await fetcher(repo+"/actions/workflows/git-runtime.yml/runs?event=workflow_dispatch&branch=main&per_page=100",
+        {headers:headers(token),redirect:"error"});
+      assert(response.ok,502,"Falha na consulta.");
+      const runs = (await response.json()).workflow_runs;
+      assert(Array.isArray(runs),502,"Resposta do GitHub inválida.");
+      for (const job of pending) {
+        const run = runs.find(r => job.run ? String(r.id)===job.run : r.display_title==="FCC release "+job.code && Date.parse(r.created_at)>=job.created*1000-5000);
+        if(run){
+          await recordRun(db,job.code,run);
+          job.run=String(run.id);
+          job.status=run.conclusion==="success"?"missing":run.conclusion||run.status;
         }
       }
-    } catch {workflowCheck=undefined;error="Não foi possível consultar o GitHub App.";}
+    } catch {error="Não foi possível consultar o GitHub App.";}
   }
-  return {files,jobs,connected:configured&&!error,error};
+  return {files,jobs,connected:configured,error};
 }
 
 const chunkSize = 32*1024*1024;
@@ -110,8 +127,18 @@ export async function receivePart(req,env,index) {
   assert(Array.isArray(raw.parts) && raw.parts.length===parts && index<parts,400,"Partes inválidas.");
   const hash = safeHash(raw.parts[index]);
   const size = Math.min(chunkSize,apk.size-index*chunkSize);
-  assert(req.body && Number(req.headers.get("Content-Length"))===size,400,"Tamanho incorreto.");
-  const file = await env.APK_STORE.put(object(apk.sha256,index),req.body,{sha256:hash});
+  const length=req.headers.get("Content-Length");
+  assert(req.body && (length===null || Number(length)===size),400,"Tamanho incorreto.");
+  assert(env.APK_STORE,503,"Bucket APK_STORE indisponível.");
+  // R2 requires a known length even when the incoming request is chunked.
+  const fixed=length===null ? new FixedLengthStream(size) : null;
+  let file;
+  try{
+    const write=env.APK_STORE.put(object(apk.sha256,index),fixed?.readable??req.body,{sha256:hash});
+    [file]=await Promise.all([write,fixed && req.body.pipeTo(fixed.writable)]);
+  }catch{
+    throw new HttpError(502,"R2 não confirmou a parte "+index+". Confira o tamanho, o SHA-256 e o bucket.");
+  }
   assert(file?.size===size,502,"Falha ao salvar a parte.");
   return {received:index};
 }
@@ -120,20 +147,20 @@ export async function finishUpload(env,apk,parts) {
   assert(Array.isArray(parts) && parts.length===Math.ceil(apk.size/chunkSize),400,"Quantidade de partes inválida.");
   for (const [index,hash] of parts.entries()) {
     const file=await env.APK_STORE.head(object(apk.sha256,index));
-    assert(file?.checksums?.sha256 && Array.from(new Uint8Array(file.checksums.sha256),x=>x.toString(16).padStart(2,"0")).join("")===safeHash(hash),409,"Envio incompleto.");
+    assert(file?.size===Math.min(chunkSize,apk.size-index*chunkSize) && file?.checksums?.sha256 && Array.from(new Uint8Array(file.checksums.sha256),x=>x.toString(16).padStart(2,"0")).join("")===safeHash(hash),409,"Envio incompleto.");
   }
-  await env.DB.prepare("INSERT OR REPLACE INTO staged(code,hash,parts,ready) VALUES (?,?,?,unixepoch())")
-    .bind(apk.versionCode,apk.sha256,parts.length).all();
+
 }
 
-export async function stagedFile(env,code,hash,admin=false,sourceCode=0,source="") {
+export async function stagedFile(env,code,hash,admin=false,sourceCode=0,source="",offset=0) {
   const row=await env.DB.prepare(`SELECT s.parts,b.size FROM staged s JOIN built_apks b ON b.version_code=s.code AND b.sha256=s.hash
     WHERE s.code=? AND s.hash=? AND (? OR EXISTS(SELECT 1 FROM releases r LEFT JOIN audiences a ON a.publication=r.publish_key
     WHERE r.apk_version=s.code AND r.apk_sha256=s.hash AND r.removed_at IS NULL AND r.publish_key GLOB 'hosted:*'
     AND (coalesce(a.scope,0)=0 OR EXISTS(SELECT 1 FROM json_each(a.sources) j
       WHERE json_extract(j.value,'$.code')=? AND json_extract(j.value,'$.hash')=?))))`).bind(code,hash,admin?1:0,sourceCode,source).first();
   if (!row) return null;
-  let index=0,reader;
+  const first=Math.floor(offset/chunkSize);
+  let index=first,reader;
   const body=new ReadableStream({
     async pull(controller) {
       while (index<row.parts || reader) {
@@ -145,8 +172,8 @@ export async function stagedFile(env,code,hash,admin=false,sourceCode=0,source="
       controller.close();
     },
     cancel(reason){return reader?.cancel(reason);}
-  });
-  return {size:row.size,body};
+  },{highWaterMark:0});
+  return {size:row.size,body,offset:first*chunkSize};
 }
 
 export async function audience(db,scope,version) {
@@ -175,4 +202,43 @@ export async function changeRelease(db,revision,action,actor) {
   ]);
   assert(updated.results.length,409,"O link já foi excluído.");
   return {ok:true};
+}
+
+
+export async function registerArtifact(env,apk,raw,url=null,fetcher=fetch){
+  const db=env.DB, code=apk.versionCode;
+  const job=await db.prepare("SELECT name,method,status FROM jobs JOIN build_events USING(code) WHERE code=?").bind(code).first();
+  const method=raw.delivery||"r2";
+  assert(["external","r2"].includes(method) && (!job || job.name===apk.versionName && job.method===method),409,"A prova difere da solicitação.");
+  if(method==="external"){
+    assert(job,409,"Compilação desconhecida.");
+    if(!url){
+      await db.prepare("UPDATE build_events SET status='link',detail=?,updated=unixepoch()*1000 WHERE code=? AND status<>'ready'")
+        .bind(JSON.stringify({apk,raw}),code).all();
+      return {waitingForLink:true};
+    }
+    const link=await inspectLink(fetcher,url);
+    assert(link.size===apk.size && link.sha256===apk.sha256,409,"O arquivo não corresponde ao APK assinado.");
+  }else await finishUpload(env,apk,raw.parts);
+
+  // D1 rolls back the whole batch on a conflicting version (NOT NULL constraint).
+  const statements=[db.prepare(`INSERT INTO built_apks(version_code,version_name,url,sha256,size,signer_sha256,commit_sha)
+    VALUES(?,?,?,?,?,?,?) ON CONFLICT(version_code) DO UPDATE SET sha256=CASE WHEN
+    sha256=excluded.sha256 AND version_name=excluded.version_name AND url=excluded.url AND size=excluded.size
+    AND signer_sha256=excluded.signer_sha256 AND commit_sha=excluded.commit_sha THEN sha256 ELSE NULL END`)
+    .bind(code,apk.versionName,apk.url,apk.sha256,apk.size,apk.signer,apk.commit)];
+  if(!url)statements.push(db.prepare("INSERT OR IGNORE INTO staged VALUES(?,?,?,unixepoch())").bind(code,apk.sha256,raw.parts.length));
+  statements.push(db.prepare("INSERT OR IGNORE INTO ob_policy(code,hash,name,metadata) VALUES(?,?,?,?)")
+    .bind(code,apk.sha256,apk.versionName,JSON.stringify({method,date:raw.builtAt??Math.floor(Date.now()/1000),location:url||"releases/"+apk.sha256+"/"})),
+    db.prepare("UPDATE build_events SET status='ready',detail=NULL,updated=unixepoch()*1000 WHERE code=?").bind(code));
+  await db.batch(statements);
+  return {registered:true};
+}
+
+export async function attachLink(env,body,origin,fetcher){
+  const row=await env.DB.prepare("SELECT detail FROM build_events WHERE status='link' AND code=?").bind(int(body.code,1)).first();
+  assert(row,409,"A compilação não está aguardando link.");
+  const {apk,raw}=JSON.parse(row.detail);
+  assert(apk.signer===env.APK_CERT_SHA256,409,"Certificado não autorizado.");
+  return registerArtifact(env,apk,raw,apkSource(body.url,origin),fetcher);
 }

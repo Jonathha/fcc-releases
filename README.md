@@ -56,11 +56,29 @@ As tabelas adicionais são criadas de modo idempotente no D1 pelo Worker.
 
 ## Publicar um APK
 
-Em Compilações, informe nome e código da versão e escolha Gerar APK.
-Quando estiver pronto, escolha Distribuir. Para publicar um link externo,
-use Nova atualização e informe a versão, código e URL HTTPS direta. O Worker
-lê o arquivo para calcular SHA-256 e tamanho. O Android verifica o pacote e o
-certificado antes da instalação.
+Atualize primeiro o workflow Android na main. Configure no GitHub um webhook
+JSON de eventos `workflow_run` em `/api/internal/apk/workflow` na origem do
+Worker. Use o mesmo segredo aleatório no webhook e em `WORKFLOW_SECRET` no
+Worker. O painel consulta o D1. O botão Atualizar reconcilia execuções
+pendentes com o GitHub quando necessário. Sem webhook, a prova final ainda
+registra o resultado, mas falhas anteriores ao envio exigem essa consulta.
+
+Em Compilações, dê um nome à OB e escolha R2 ou link externo. O nome é
+também o versionName. O código interno avança a partir do maior registro
+conhecido. Confira se o D1 contém a versão mais recente já distribuída antes
+da primeira compilação. O painel não recupera números de bancos externos.
+
+- **R2** guarda as partes de 32 MiB em `releases/<sha256>/<índice>`.
+  Mantenha o bucket privado, sem domínio público ou r2.dev. O D1 recebe
+  o registro da compilação e da OB em lote após a conferência das partes.
+- **Link externo** mantém a prova pendente na fila. Extraia o APK de
+  `fcc-release-apk` na execução, hospede-o e use Validar link. O Worker
+  compara tamanho e hash. Use HTTPS com porta padrão, sem fragmento,
+  redirecionamento ou autenticação. O destino precisa servir o APK diretamente.
+
+Use Distribuir para publicar. A criação manual de publicações antigas
+continua disponível. No Android, o protocolo 3 recebe arquivos R2
+e o protocolo 4 aceita também links externos.
 
 O alcance padrão contempla todas as versões anteriores. As opções restritas
 salvam o hash mais recentemente publicado de cada um dos últimos um ou três
@@ -104,6 +122,31 @@ hardware confiável, inicialização verificada e certificado do app oficial.
 Versões antigas sem presença e aparelhos sem atestado aceito não entram
 na contagem. O alcance padrão continua disponível para esses aparelhos.
 
+A aba OB das Versões controla o acesso por código e hash. Descontinuar
+retira a oferta e mantém o canal de atualização. Suspender ou bloquear
+também recusa a presença e o acesso a públicos restritos. O banimento é por
+identificador de perfil. Desbanir não altera o estado da OB. O catálogo
+público e as atualizações gerais continuam acessíveis sem autenticação.
+A medida não controla URLs públicas externas ou serviços de terceiros.
+
+A frequência mede sinais de presença em primeiro plano. A atividade diária
+usa UTC. A contagem de downloads mede transmissões completas do Worker,
+não instalações. O app agrupa os logs por cinco minutos e aproveita a
+presença assinada para enviar até 20 eventos por minuto em primeiro plano.
+O Worker aceita até 24 para manter compatibilidade. Cada registro contém
+horário, gravidade, origem e contexto categorizado, sem texto livre.
+O índice exclusivo por instalação e UID impede que reenvios dupliquem
+eventos. Os registros legados sem UID continuam disponíveis. A confirmação
+do último UID só é emitida depois de gravar a transação. A consulta pagina
+50 eventos por data e sequência. Defina a retenção
+de logs de acordo com a política do serviço antes da operação prolongada.
+
+O download público via R2 permite três inícios por IP em uma janela móvel
+de 20 minutos. O cliente guarda o cabeçalho `X-FCC-Transfer` e envia o valor
+mais recente em conjunto com `Range` para retomar. A autorização da retomada
+expira com a janela e é vinculada ao endereço e ao arquivo. O HTTP 429 inclui
+`Retry-After` em segundos.
+
 ## Manifesto e integridade
 
 `GET /api/v1/update?versionCode=132&protocol=4` retorna `{payload,signature}`.
@@ -122,3 +165,10 @@ Android.
 `npm test` executa os testes do Worker com D1 SQLite local, GitHub e R2
 simulados, assinatura de manifestos e autenticação administrativa. Esses testes
 não fazem deploy nem instalam o APK em um dispositivo.
+
+Para validar também o streaming no runtime local, instale
+`npm install --no-save --package-lock=false miniflare@4.20260730.0`
+e execute `node tools/test-r2.mjs` com Node 24 na raiz do site.
+O teste aceita como argumento opcional um APK maior que 32 MiB.
+Ele usa chaves efêmeras e bancos isolados. Não valida o certificado
+de produção nem publica o arquivo.

@@ -7,53 +7,86 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
-<link rel="stylesheet" href="/console.css?v=3">
-<script type="module" src="/admin.js?v=console6"></script>
+<link rel="stylesheet" href="/console.css?v=5">
+<script type="module" src="/admin.js?v=console8"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
 <div class="dashboard">
  <aside class="side">
    <a class="brand" href="/admin/" aria-label="Painel FCC Releases"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m6 7 5 5-5 5m8 0h4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>FCC <b>Releases</b></span></a>
-   <span class="side-label">Administração</span>
+   <button id="toggle-nav" type="button" aria-controls="nav signout" aria-expanded="false">
+     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>Menu
+   </button>
+   <span class="side-label">Painel</span>
    <nav id="nav" class="side-nav" aria-label="Seções do painel">
      <a href="#visao-geral" data-page="visao-geral"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Visão geral</a>
      <a href="#compilacoes" data-page="compilacoes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"/></svg>Compilações</a>
      <a href="#atualizacoes" data-page="atualizacoes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3 M6 9l6-6 6 6 M3 14v6h18v-6"/></svg>Distribuição</a>
+     <a href="#obs" data-page="obs"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"/></svg>OB das Versões</a>
+     <span class="side-label">Monitoramento</span>
+     <a href="#metricas" data-page="metricas"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18h18 M8 16v-4 M13 16V5 M18 16V9"/></svg>Métricas</a>
      <a href="#dispositivos" data-page="dispositivos"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2z M11 18h2"/></svg>Dispositivos</a>
+     <span class="side-label">Sistema</span>
      <a href="#site" data-page="site"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 13-6l3 3 M20 4v4h-4 M20 13a8 8 0 0 1-13 6l-3-3 M4 20v-4h4"/></svg>Atualizar site</a>
    </nav>
-   <a class="site-link" href="/">Ver site público</a>
+   <a class="site-link" href="/"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L10 14m0-9H4v15h15v-6"/></svg>Ver site público</a>
+   <button id="signout" class="site-link" type="button" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/></svg>Sair do painel</button>
  </aside>
  <main class="work" id="conteudo" tabindex="-1">
-   <header class="work-bar"><span>Free Claude Code <span aria-hidden="true">/</span> <strong>Painel</strong></span><a href="/" class="quiet-link mobile-public">Site público</a><span id="session" class="badge neutral">Acesso restrito</span></header>
+   <header class="work-bar">
+     <div class="crumb"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>Free Claude Code<span aria-hidden="true">/</span><strong>Administração</strong></div>
+     <a href="/" class="quiet-link mobile-public">Site público</a>
+     <div class="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg><span id="session">Acesso restrito</span></div>
+   </header>
    <div id="dashboard-notice" class="feedback" role="status" hidden></div>
    <section id="visao-geral" class="panel">
-     <div class="section-heading"><div><p class="eyebrow">Painel de distribuição</p><h1 tabindex="-1">Visão geral</h1><p class="lede">Publique e distribua APKs assinados do aplicativo.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
-     <section class="pulse" aria-label="Atividade do aplicativo">
-       <div><span class="live-label">Online agora</span><strong id="online-count">—</strong><a href="#dispositivos" id="open-online">Ver dispositivos online →</a></div>
-       <div><span>Dispositivos verificados</span><strong id="total-count">—</strong><small id="checked-at">Consultando atividade…</small></div>
+     <div class="section-heading overview-head">
+       <div><h1 tabindex="-1">Visão geral</h1><p id="checked-at">Consultando atividade…</p></div>
+       <a href="#nova" class="button primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Nova atualização</a>
+     </div>
+     <section id="summary" aria-label="Indicadores do aplicativo">
+       <a class="metric now" href="#dispositivos" id="open-online" aria-label="Ver dispositivos online" title="Ver dispositivos ativos nos últimos 150 segundos">
+         <span class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Online agora</span>
+         <strong class="metric-value" id="online-count">—</strong><svg class="open-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg>
+       </a>
+       <div class="metric"><span class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>Dispositivos</span><strong class="metric-value" id="total-count">—</strong></div>
+       <div class="metric"><span class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M8 4l9 5"/></svg>Publicadas</span><strong class="metric-value" id="live-count">—</strong></div>
+       <div class="metric"><span class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9v6m5-6v6"/></svg>Inativas</span><strong class="metric-value" id="inactive-count">—</strong></div>
      </section>
-     <div class="metrics" id="metrics" aria-label="Contagem de atualizações" aria-busy="true"></div>
-     <section class="card stack"><div class="section-heading compact"><h2>Uso por versão</h2><a href="#dispositivos" class="quiet-link">Ver dispositivos</a></div><div id="versions"></div></section>
+     <section class="card stack distribution">
+       <div class="section-heading compact"><h2>Dispositivos por OB</h2><a href="#obs" class="quiet-link">Gerenciar versões <span aria-hidden="true">→</span></a></div>
+       <div id="versions">Carregando versões…</div>
+     </section>
      <section class="card stack" aria-labelledby="recent-title">
-       <div class="section-heading compact"><div><h2 id="recent-title" tabindex="-1">Atividade recente</h2><p class="muted">Publicações e retiradas neste painel.</p></div><div class="recent-actions"><button type="button" id="select-recent" class="button secondary" hidden>Selecionar</button><a class="quiet-link" href="#atualizacoes">Ver histórico</a></div></div>
+       <div class="section-heading compact"><div><h2 id="recent-title" tabindex="-1">Atividade recente</h2></div><div class="recent-actions"><button type="button" id="select-recent" class="button secondary" hidden>Selecionar</button><a class="quiet-link" href="#atualizacoes">Ver histórico <span aria-hidden="true">→</span></a></div></div>
        <p id="recent-hold-hint" class="hint muted" hidden>Segure uma publicação com o link excluído ou toque em Selecionar.</p>
        <div id="recent-selection" hidden><p id="recent-count" class="hint" role="status"></p><div class="form-actions"><button type="button" id="cancel-recent" class="button secondary">Cancelar seleção</button><button type="button" id="review-recent" class="button primary" disabled>Revisar exclusão</button></div></div>
        <div id="recent-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div>
      </section>
-     <section class="card stack"><h2>Acesso</h2><p class="muted">O painel e as ações de publicação exigem acesso de administrador.</p><button id="signout" class="button secondary" type="button" disabled>Sair do painel</button></section>
    </section>
    <section id="compilacoes" class="panel" hidden>
      <div class="section-heading"><div><p class="eyebrow">GitHub App</p><h1 tabindex="-1">Compilações</h1><p class="lede">Gere o APK assinado a partir da main. Ele fica privado até a publicação.</p></div><button type="button" class="button secondary" id="sync-builds">Atualizar</button></div>
      <form class="card stack" id="build-form">
        <div class="section-heading compact"><h2>Gerar APK</h2><span id="connection" role="status" class="badge neutral">Consultando…</span></div>
-       <div class="pair"><label>Nome da versão<input name="versionName" placeholder="Ex.: 2.1" maxlength="50" required></label><label>Código interno<input type="number" name="versionCode" min="2" max="999999999" required placeholder="Ex.: 134"></label></div>
+       <div class="pair"><label>Nome da OB<input name="ob" maxlength="50" placeholder="Ex.: OB55 · Aurora" required></label>
+       <label>Distribuição<select name="method"><option value="r2">Cloudflare R2</option><option value="external">Link externo</option></select></label></div>
+       <p class="hint">O código Android é gerado automaticamente. Para distribuição externa, informe o link após hospedar o APK assinado.</p>
+
        <div class="form-actions"><button type="submit" id="generate" class="button primary" disabled>Gerar APK</button></div>
        <p id="build-status" class="hint" role="status"></p>
      </form>
      <section class="card stack"><h2>Fila e arquivos</h2><div id="builds"></div></section>
    </section>
+   <section class="panel" id="obs" hidden>
+     <div class="section-heading"><div><p class="eyebrow">Acesso ao serviço</p><h1 tabindex="-1">OB das Versões</h1><p class="lede">Gerencie cada APK e as instalações vinculadas a ele.</p></div><button class="button secondary" id="reload-obs">Atualizar</button></div>
+     <div id="ob-list" class="stack" aria-live="polite"></div>
+   </section>
+   <section class="panel" id="metricas" hidden>
+     <div class="section-heading"><div><p class="eyebrow">Uso do aplicativo</p><h1 tabindex="-1">Métricas</h1></div><label>Período (UTC)<select id="period"><option value="7">7 dias</option><option value="30">30 dias</option><option value="90">90 dias</option></select></label></div>
+     <div id="numbers" aria-live="polite"></div>
+   </section>
+   <dialog id="inspector" aria-labelledby="inspect-title"><div class="dialog-content"><div class="section-heading compact"><h2 id="inspect-title"></h2><button class="button secondary" type="button" id="dismiss">Fechar</button></div><div id="inspect-body" class="stack"></div><p role="status" id="inspect-message"></p></div></dialog>
    <section id="site" class="panel" hidden>
      <div class="section-heading"><div><p class="eyebrow">GitHub e Cloudflare</p><h1 tabindex="-1">Atualizar site</h1><p class="lede">Atualize o site pela main do FCC Releases. O painel confirma a implantação e aplica as novas migrações do D1.</p></div><button type="button" class="button secondary" id="site-check">Verificar status</button></div>
      <section class="card stack">
@@ -72,6 +105,7 @@
      <div class="section-heading"><div><p class="eyebrow">Atividade do app</p><h1 tabindex="-1">Dispositivos</h1><p class="lede">Um ID por dispositivo e perfil Android verificado. Online indica atividade nos últimos 150 segundos.</p></div></div>
      <section class="card stack">
        <div class="section-heading compact"><div class="segmented"><button type="button" aria-pressed="true" id="show-all">Todos</button><button type="button" aria-pressed="false" id="show-online">Online</button></div><span id="device-count" class="hint" role="status"></span></div>
+       <div class="pair"><label>Exibir<select id="usage-filter"><option value="usage">Mais utilizados</option><option value="recent">Atividade recente</option><option value="old">Versões antigas</option><option value="banned">Banidos</option><option value="errors">Com erros</option></select></label><label>OB<select id="usage-ob"><option value="">Todas as OBs</option></select></label></div>
        <div id="device-list"></div>
        <div class="pager"><button class="button secondary" type="button" id="prev" disabled>Anterior</button><span id="page"></span><button class="button secondary" type="button" id="next" disabled>Próxima</button></div>
      </section>

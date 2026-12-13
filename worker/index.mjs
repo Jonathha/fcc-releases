@@ -1,5 +1,7 @@
+import {operations,workflow} from "./operations.mjs";
+import {transfer} from "./transfers.mjs";
 import {siteUpdateStatus,requestSiteUpdate} from "./site-update.mjs";
-import {setup,dispatch,builds,receivePart,finishUpload,stagedFile,changeRelease} from "./distribution.mjs";
+import {setup,dispatch,builds,receivePart,registerArtifact,attachLink,stagedFile,changeRelease} from "./distribution.mjs";
 import {heartbeat,dashboard,sourceHash} from "./presence.mjs";
 import {admin} from "./auth.mjs";
 import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
@@ -48,6 +50,7 @@ export function makeHandler(fetcher=fetch) {
       // Reject all encodings on privileged paths, including encoded separators.
       if(/^\/(api|admin)/.test(p)&&!/^\/[a-z0-9./_-]*$/.test(p))throw missing();
       if(p.startsWith("/api/admin/") || p.startsWith("/api/v1/") || p.startsWith("/api/internal/apk/"))await setup(env.DB);
+      if(p==="/api/internal/apk/workflow" && m==="POST")return json(await workflow(req,env));
       const localAuth=passwordMode(env);
       if(p==="/api/auth/login" || p==="/api/auth/logout"){
         if(!localAuth)throw missing();
@@ -80,7 +83,18 @@ export function makeHandler(fetcher=fetch) {
           if(localAuth)return json({ok:true,redirect:"/admin/login/"},200,{"Set-Cookie":await logout(req,env)});
           return json({ok:true,redirect:"/cdn-cgi/access/logout"});
         }
-        if(p==="/api/admin/devices" && m==="GET")return json(await dashboard(env.DB,queryInt(u.searchParams.get("page")??"1",1),u.searchParams.get("online")==="1"));
+        const op=/^\/api\/admin\/(obs|ban|metrics|logs|link)$/.exec(p)?.[1];
+        if(op){
+          if(m==="POST" && ["obs","ban","link"].includes(op)){
+            sameOrigin(req);
+            const body=await boundedBody(req,3000);
+            assert(body && typeof body==="object",400,"Dados inválidos.");
+            return json(op==="link"?await attachLink(env,body,u.origin,fetcher):await operations(env.DB,op,u.searchParams,body));
+          }
+          if(m!=="GET" || ["link","ban"].includes(op))throw method();
+          return json(await operations(env.DB,op,u.searchParams));
+        }
+        if(p==="/api/admin/devices" && m==="GET")return json(await dashboard(env.DB,queryInt(u.searchParams.get("page")??"1",1),u.searchParams.get("online")==="1",u.searchParams));
         if(p==="/api/admin/site-update"){
           if(m==="GET")return json(await siteUpdateStatus(env));
           if(m!=="POST")throw method();
@@ -89,7 +103,7 @@ export function makeHandler(fetcher=fetch) {
           return json(await requestSiteUpdate(env,fetcher),202);
         }
         if(p==="/api/admin/builds"){
-          if(m==="GET")return json(await builds(env,fetcher));
+          if(m==="GET")return json(await builds(env,fetcher,u.searchParams.get("sync")==="1"));
           if(m!=="POST")throw method();
           sameOrigin(req);
           return json(await dispatch(env,await boundedBody(req),fetcher),202);
@@ -154,8 +168,7 @@ export function makeHandler(fetcher=fetch) {
         await enforcePublicLimit(req,env);
         const raw=await verifiedBuild(await boundedBody(req,4_000),env.APK_BUILD_PUBLIC_KEY);
         const data=apkInput(raw,env.APK_CERT_SHA256,()=>directBuildRef(raw.versionCode,raw.sha256));
-        const result=await saveBuiltApk(env.DB,data);
-        if(raw.parts)await finishUpload(env,data,raw.parts);
+        const result=raw.parts?await registerArtifact(env,data,raw):await saveBuiltApk(env.DB,data);
         return json(result,201);
       }
       if(p==="/api/internal/apk"){
@@ -188,11 +201,15 @@ export function makeHandler(fetcher=fetch) {
         await enforcePublicLimit(req,env);
         const installed=Number(req.headers.get("X-FCC-Version"));
         const source=installed>0 && Number.isSafeInteger(installed) ? await sourceHash(env.DB,req,installed) : "";
-        const file=await stagedFile(env,version,apk[2],false,installed||0,source)??await readPublishedApk(env.DB,env.APK_STORE,version,apk[2]);
-        return new Response(file.body,{headers:{...RESPONSE_HEADERS,
-          "Content-Type":"application/vnd.android.package-archive","Content-Length":String(file.size),
+        const blocked=await env.DB.prepare("SELECT 1 FROM ob_policy WHERE code=? AND hash=? AND state<>'active'").bind(version,apk[2]).first();
+        if(blocked)throw missing();
+        const offset=Number(/^bytes=(\d+)-/.exec(req.headers.get("Range"))?.[1]||0);
+        const file=await stagedFile(env,version,apk[2],false,installed||0,source,offset)??await readPublishedApk(env.DB,env.APK_STORE,version,apk[2]);
+        return await transfer(req,env.DB,apk[2],file,{...RESPONSE_HEADERS,
+          "Content-Type":"application/vnd.android.package-archive",
           "Content-Disposition":file.httpMetadata?.contentDisposition??`attachment; filename="free-claude-code-${version}.apk"`,
-          "Cache-Control":"private, no-store","ETag":'"'+apk[2]+'"'}});
+          "Cache-Control":"private, no-store","ETag":'"'+apk[2]+'"'});
+
       }
       if(p==="/api"||p.startsWith("/api/"))throw missing();
       if(m!=="GET"&&m!=="HEAD")throw method();

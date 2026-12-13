@@ -33,7 +33,27 @@ function goToLogin(error) {
   return true;
 }
 
-function route() {
+const menu = $('#toggle-nav');
+function setMenu(open) {
+  menu.setAttribute('aria-expanded', String(open));
+  $('.side').classList.toggle('expanded', open);
+}
+menu.addEventListener('click', () => setMenu(menu.getAttribute('aria-expanded') !== 'true'));
+$('#nav').addEventListener('click', event => {
+  if (event.target.closest('a') && menu.offsetWidth) {
+    setMenu(false);
+    menu.focus();
+  }
+});
+$('.side').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && menu.offsetWidth) {
+    setMenu(false);
+    menu.focus();
+  }
+});
+
+function route(moveFocus = true) {
+  setMenu(false);
   const id = location.hash.slice(1) || 'visao-geral';
   const target = pages.find(page => page.id === id) || pages[0];
   pages.forEach(page => { page.hidden = page !== target; });
@@ -43,7 +63,7 @@ function route() {
     else link.removeAttribute('aria-current');
   });
   if (target.id !== 'visao-geral' && selectingRecent) endRecentSelection(false);
-  target.querySelector('h1')?.focus({ preventScroll: true });
+  if (moveFocus) target.querySelector('h1')?.focus({ preventScroll: true });
   window.scrollTo(0, 0);
   refresh(true);
 }
@@ -63,8 +83,15 @@ function releaseRow(row, recent = false) {
   if (date) meta.append(el('span', date, 'muted'));
   details.append(meta, el('h3', row.title));
   if (row.notes) details.append(el('p', row.notes, 'muted'));
+  if (recent) {
+    const status = meta.firstElementChild;
+    meta.replaceChildren(el('span', 'Código ' + row.versionCode), el('span', date || ''));
+    const heading = el('div', '', 'release-heading');
+    heading.append(details.querySelector('h3'), status);
+    details.prepend(heading);
+  }
   entry.append(details);
-  if (row.hash) details.append(hashes(row.hash));
+  if (row.hash) (recent ? meta : details).append(hashes(row.hash));
   if (row.sources?.length) details.append(el('small', 'Público · ' + row.sources.map(s => s.code + ' (' + s.hash.slice(0, 8) + ')').join(', ')));
   if (recent) {
     entry.dataset.revision = row.revision;
@@ -121,10 +148,8 @@ function renderRows() {
   if (!rows.length) $('#all-list').append(el('p', state.rows.length ? 'Nenhuma atualização neste filtro.' : 'Nenhuma versão publicada ainda.', 'empty catalog-empty'));
   renderRecent();
   const totals = state.totals ?? { live: 0, removed: 0 };
-  $('#metrics').replaceChildren(
-    metric('Publicadas', totals.live ?? 0),
-    metric('Inativas', totals.removed ?? 0),
-  );
+  $('#live-count').textContent = countLabel(totals.live);
+  $('#inactive-count').textContent = countLabel(totals.removed);
   $('#all-list').setAttribute('aria-busy', 'false');
   $('#recent-list').setAttribute('aria-busy', 'false');
 }
@@ -399,7 +424,10 @@ function action(label, handler, danger = false) {
   button.addEventListener('click', async () => {
     button.disabled = true;
     try { await handler(); }
-    catch (error) { if (!goToLogin(error)) feedback(error.message, true); }
+    catch (error) { if (!goToLogin(error)) {
+      if(inspector.open) $('#inspect-message').textContent=error.message;
+      else feedback(error.message,true);
+    } }
     finally { button.disabled = false; }
   });
   return button;
@@ -442,26 +470,41 @@ function buildRow(file) {
   return row;
 }
 
-async function loadBuilds() {
+let watching=false;
+async function loadBuilds(sync=false) {
   if (fetchingBuilds || state.busy) return;
   fetchingBuilds = true;
   $('#sync-builds').disabled = true;
   try {
-    const data = await api('/api/admin/builds');
+    const data = await api('/api/admin/builds'+(sync===true?'?sync=1':''));
+    watching=data.jobs.some(j=>Date.now()/1000-j.created<7200&&!data.files.some(f=>f.code===j.code)&&['queued','requested','in_progress','pending','waiting'].includes(j.status));
     $('#connection').textContent = data.error || (data.connected ? 'GitHub configurado' : 'GitHub App pendente');
     $('#generate').disabled = !data.connected || generating;
     if (!data.connected) $('#build-status').textContent = 'Configure a instalação do GitHub App no Worker para liberar a compilação.';
     if (state.busy) return;
+    if(!data.error && data.connected && !watching && $('#build-status').textContent.startsWith('Compilação solicitada'))
+      $('#build-status').textContent='Confira o resultado na fila abaixo.';
     const selected = source.value;
     const options = data.files.map(f => new Option(f.name + ' · código ' + f.code, String(f.code)));
     source.replaceChildren(new Option('Link externo', ''), ...options);
     if (data.files.some(f => String(f.code) === selected)) source.value = selected;
     syncSource();
-    const labels = { queued: 'Na fila', waiting: 'Aguardando aprovação', pending: 'Pendente', in_progress: 'Compilando',
+    const labels = { unknown:'Envio sem confirmação', ready:'Link validado', link:'Aguardando link', missing:'Execução concluída sem registro do APK', requested:'Solicitada', queued: 'Na fila', waiting: 'Aguardando aprovação', pending: 'Pendente', in_progress: 'Compilando',
       cancelled: 'Cancelada', success: 'Concluída', failure: 'Falhou', timed_out: 'Tempo esgotado', skipped: 'Ignorada' };
     const rows = data.jobs.filter(j => !data.files.some(f => f.code === j.code)).map(job => {
       const line = el('article', '', 'update-row');
       line.append(el('h3', job.name + ' · código ' + job.code), el('span', labels[job.status] || 'Aguardando confirmação', 'badge neutral'));
+      if(job.run){
+        const run=el('a','Ver execução','quiet-link');
+        run.href='https://github.com/Jonathha/free-claude-code/actions/runs/'+job.run;
+        run.target='_blank';run.rel='noopener';
+        line.append(run);
+      }
+      if(job.status==='link')line.append(action('Validar link',()=>linkDialog(job)));
+      if(job.status==='ready' && job.method==='external')line.append(action('Distribuir',()=>{
+        source.value='';syncSource();version.value=job.code;
+        form.elements.versionName.value=job.name;apkUrl.value=job.location;location.hash='nova';
+      }));
       return line;
     });
     rows.push(...data.files.map(buildRow));
@@ -482,7 +525,7 @@ $('#build-form').addEventListener('submit', async event => {
   $('#generate').disabled = true;
   $('#build-status').textContent = 'Solicitando compilação…';
   try {
-    const result = await api('/api/admin/builds', jsonPost({versionName: data.get('versionName').trim(), versionCode: Number(data.get('versionCode'))}));
+    const result = await api('/api/admin/builds', jsonPost({ob:data.get('ob').trim(),method:data.get('method')}));
     $('#build-status').textContent = 'Compilação solicitada' + (result.run ? ' · execução ' + result.run : '') + '. O APK ficará privado.';
     event.target.reset();
   } catch (error) {
@@ -493,52 +536,99 @@ $('#build-form').addEventListener('submit', async event => {
     await loadBuilds();
   }
 });
-$('#sync-builds').addEventListener('click', loadBuilds);
+$('#sync-builds').addEventListener('click', () => loadBuilds(true));
+
+const countLabel = value => Number(value ?? 0).toLocaleString('pt-BR');
+const portion = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
+
+function distribution(versions) {
+  const total = versions.reduce((sum, version) => sum + version.total, 0);
+  if (!total) return el('p', 'Ainda não há dispositivos verificados.', 'muted');
+  const online = versions.every(version => version.online != null);
+  const root = el('div', '', 'population');
+  const chart = el('div', '', 'ring');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 120 120');
+  svg.setAttribute('aria-hidden', 'true');
+  const center = el('div');
+  center.append(el('strong', countLabel(total)), el('span', total === 1 ? 'dispositivo' : 'dispositivos'));
+  chart.append(svg, center);
+
+  const table = el('table', '', 'ob-share');
+  const header = table.createTHead().insertRow();
+  for (const name of ['Versão', ...(online ? ['Online'] : []), 'Total', 'Participação']) {
+    const th = el('th', name);
+    th.scope = 'col';
+    header.append(th);
+  }
+  const body = table.createTBody();
+  let offset = 0;
+  const rows = [...versions].sort((a,b) => b.total - a.total);
+  for (const [index, v] of rows.entries()) {
+    const share = v.total / total;
+    const color = 'slice-' + (index % 7);
+    const arc = document.createElementNS(svg.namespaceURI, 'circle');
+    const gap = rows.length === 1 ? 0 : Math.min(0.65, share * 10);
+    const length = share * 100 - gap;
+    for (const [key, value] of Object.entries({
+      cx:60, cy:60, r:53, pathLength:100, class:color,
+      'stroke-dasharray':length+' '+(100-length), 'stroke-dashoffset':-offset
+    })) arc.setAttribute(key, value);
+    svg.append(arc);
+    offset += share * 100;
+    const row = body.insertRow();
+    row.className = 'usage ' + color;
+    const version = el('th');
+    version.scope = 'row';
+    const identity = el('div');
+    identity.append(el('strong', v.name || 'APK ' + v.code), el('small', 'Código ' + v.code + (v.name ? '' : ' · ' + v.hash.slice(0,8))));
+    version.append(identity);
+    row.append(version);
+    if (online) {
+      const active = row.insertCell();
+      active.append(el('span', countLabel(v.online), v.online ? 'online' : ''));
+      active.title = 'Última atividade em ' + formatTime(v.last);
+    }
+    row.insertCell().textContent = countLabel(v.total);
+    const percent = share < 0.001 ? '< 0,1%' : portion.format(share);
+    row.insertCell().append(el('span', percent, 'proportion'));
+  }
+  const list = el('div', '', 'share-list');
+  list.append(table);
+  root.append(chart, list);
+  return root;
+}
 
 async function presence() {
   const seq = ++sequence;
   try {
-    const data = await api('/api/admin/devices?page=' + devicePage + '&online=' + Number(onlyOnline));
+    const data = await api('/api/admin/devices?page=' + devicePage + '&online=' + Number(onlyOnline)+'&filter='+$('#usage-filter').value+'&ob='+$('#usage-ob').value);
     if (seq !== sequence) return;
-    const count = onlyOnline ? data.online : data.total;
+    const count = data.count;
+    const selector=$('#usage-ob'),selected=selector.value;
+    if(!selector.matches(':focus')){
+      selector.replaceChildren(new Option('Todas as OBs',''),...data.versions.map(v=>new Option((v.name||'APK')+' · '+v.code,v.hash)));
+      selector.value=selected;
+    }
     const pages = Math.max(1, Math.ceil(count / 5));
     if (devicePage > pages) { devicePage = pages; return presence(); }
-    $('#online-count').textContent = data.online;
-    $('#total-count').textContent = data.total;
+    $('#online-count').textContent = countLabel(data.online);
+    $('#total-count').textContent = countLabel(data.total);
     $('#checked-at').textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR');
-    $('#versions').replaceChildren(...data.versions.map(v => {
-      const item = el('div', '', 'usage');
-      const meta = el('div', '', 'usage-title');
-      meta.append(el('strong', 'Código ' + v.code + ' · ' + v.hash.slice(0, 8)),
-        el('span', v.online + ' online · ' + v.total + ' no total'));
-      const bar = el('progress');
-      bar.max = data.total;
-      bar.value = v.total;
-      bar.setAttribute('aria-label', 'Dispositivos com o código ' + v.code);
-      item.append(meta, bar, el('small', 'Última atividade em ' + formatTime(v.last)));
-      return item;
-    }));
-    if (!data.total) $('#versions').append(el('p', 'Ainda não há dispositivos verificados.', 'muted'));
+    $('#checked-at').classList.add('current');
+    $('#versions').replaceChildren(distribution(data.versions));
     $('#device-count').textContent = count + (count === 1 ? ' dispositivo' : ' dispositivos');
     $('#page').textContent = devicePage + ' de ' + pages;
     $('#prev').disabled = devicePage === 1;
     $('#next').disabled = devicePage === pages;
-    const expanded = new Set([...$('#device-list').querySelectorAll('details[open]')].map(box => box.dataset.id));
-    $('#device-list').replaceChildren(...data.devices.map(device => {
-      const item = el('article', '', 'update-row');
-      const line = el('div', '', 'usage-title');
-      line.append(el('strong', 'ID ' + device.id.slice(0, 12)),
-        el('span', device.online ? 'Online' : 'Offline', device.online ? 'badge good' : 'badge neutral'));
-      const box = hashes(device.hash, device.id);
-      box.dataset.id = device.id;
-      box.open = expanded.has(device.id);
-      item.append(line, el('time', 'Código ' + device.code + ' · ' + formatTime(device.seen)), box);
-      return item;
-    }));
+    $('#device-list').replaceChildren(...data.devices.map(deviceRow));
     if (!count) $('#device-list').append(el('p', onlyOnline ? 'Nenhum dispositivo online.' : 'Nenhuma instalação verificada.', 'muted'));
   } catch (error) {
     if (seq === sequence && !goToLogin(error)) {
       $('#checked-at').textContent = 'Atividade indisponível';
+      $('#checked-at').classList.remove('current');
+      $('#versions').textContent = 'Não foi possível consultar as versões.';
+      $('#total-count').textContent = '—';
       $('#device-count').textContent = error.message;
       $('#online-count').textContent = '—';
       $('#device-list').replaceChildren();
@@ -631,8 +721,10 @@ $('#site-deploy').addEventListener('click', async () => {
 });
 function refresh(initial = false) {
   if (!state.authorized || document.hidden) return;
-  if (!$('#dispositivos').hidden || !$('#visao-geral').hidden) presence();
-  if (!$('#compilacoes').hidden || (initial && !$('#nova').hidden)) loadBuilds();
+  if (!inspector.open && (!$('#dispositivos').hidden || !$('#visao-geral').hidden)) presence();
+  if(initial && !$('#obs').hidden) loadObs();
+  if(initial && !$('#metricas').hidden) loadMetrics();
+  if ((!$('#compilacoes').hidden && (initial || watching)) || (initial && !$('#nova').hidden)) loadBuilds();
   if (!$('#site').hidden && (initial || siteData?.deploy?.state === 'waiting')) loadSite();
 }
 setInterval(() => refresh(), 20000);
@@ -644,13 +736,178 @@ async function start() {
     state.authorized = true;
     updateSubmit();
     $('#session').textContent = session.email;
-    $('#session').className = 'badge good';
+
     $('#signout').disabled = false;
-    route();
+    route(false);
     await loadReleases();
   } catch (error) {
     if (!goToLogin(error)) feedback(error.message, true);
   }
 }
 
+const inspector=$('#inspector');
+$('#dismiss').onclick=()=>inspector.close();
+function inspect(title,...nodes){
+  $('#inspect-title').textContent=title;
+  $('#inspect-message').textContent='';
+  $('#inspect-body').replaceChildren(...nodes);
+  if(!inspector.open) inspector.showModal();
+}
+function linkDialog(job){
+  const input=el('input');
+  input.type='url';input.placeholder='https://';input.required=true;
+  const label=el('label','Link direto de '+job.name);
+  label.append(input);
+  inspect('Validar arquivo',label,el('p','O arquivo hospedado deve corresponder exatamente ao APK da execução.','hint'),
+    action('Verificar SHA-256',async()=>{
+      if(!input.reportValidity())return;
+      $('#inspect-message').textContent='Verificando arquivo…';
+      await api('/api/admin/link',{...jsonPost({code:job.code,url:input.value}),signal:AbortSignal.timeout(100000)});
+      inspector.close();await loadBuilds();
+    }));
+}
+const states={active:'Ativa',retired:'Descontinuada',suspended:'Temporariamente suspensa',blocked:'Bloqueada'};
+const effects={
+  active:'Permite comunicação normal. A distribuição depende da publicação.',
+  retired:'Mantém verificações e atualizações. O APK sai das ofertas.',
+  suspended:'Pausa a comunicação normal até a reativação. O uso local continua.',
+  blocked:'Nega acesso protegido e retira o APK das ofertas.'
+};
+function changeOb(ob){
+  const select=el('select'),help=el('p',effects[ob.state],'muted');
+  for(const [value,text] of Object.entries(states)) select.add(new Option(text,value));
+  select.value=ob.state;
+  select.onchange=()=>help.textContent=effects[select.value];
+  const label=el('label','Estado de '+ob.ob);label.append(select);
+  inspect('Gerenciar OB',label,help,action('Salvar estado',async()=>{
+    await api('/api/admin/obs',jsonPost({code:ob.code,hash:ob.hash,state:select.value}));
+    inspector.close();await loadObs();
+  }));
+}
+async function loadObs(){
+  const list=$('#ob-list');
+  list.textContent='Consultando versões…';
+  try{
+    const rows=await api('/api/admin/obs');
+    list.replaceChildren(...rows.map(ob=>{
+      const item=el('article','','card stack ob-entry');
+      const head=el('div','','section-heading compact'),title=el('div');
+      title.append(el('p','ANDROID · '+ob.code,'eyebrow'),el('h2',ob.ob));
+      head.append(title,el('span',states[ob.state],'badge '+(ob.state==='active'?'good':'neutral')));
+      const distribution=(ob.method==='r2'?'Cloudflare R2':ob.method==='external'?'Link externo':'Registro histórico')+' · '+(ob.live && ob.state==='active'?'Disponível':'Fora do catálogo');
+      const info=hashes(ob.hash);
+      info.querySelector('summary').textContent='Integridade e versão';
+      info.append(el('p','Certificado'),el('code',ob.cert||'Sem prova de compilação registrada'),
+        el('p','Versão '+ob.name+(ob.size?' · '+(ob.size/1048576).toFixed(1)+' MB':'')),
+        el('p',ob.built?'Compilado em '+formatTime(ob.built*1000):'Data de compilação indisponível'));
+      const foot=el('div','','section-heading compact');
+      foot.append(info,action('Gerenciar OB',()=>changeOb(ob)));
+      item.append(head,el('p',distribution),el('p',ob.active+' online de '+ob.total+' instalações · '+(ob.released?'Lançamento em '+formatTime(ob.released):'Sem publicação'),'muted'),foot);
+      return item;
+    }));
+    if(!rows.length)list.textContent='Ainda não há APKs registrados.';
+  }catch(e){if(!goToLogin(e))list.textContent=e.message;}
+}
+$('#reload-obs').onclick=loadObs;
+function deviceRow(d){
+  const info=JSON.parse(d.info||'{}');
+  const item=el('article','','device-entry'),actions=el('div','','device-actions');
+  const head=el('div','','section-heading compact');
+  const status=d.banned?'Banido':d.state!=='active'?states[d.state]:d.expires<Date.now()?'Revalidar':d.online?'Online':'Offline';
+  head.append(el('h3',info.model||'ID '+d.id.slice(0,12)),el('span',status,'badge '+(status==='Online'?'good':'neutral')));
+  const version=(d.name||'APK')+' · código '+d.code;
+  const time=formatTime(d.seen)+' · '+d.hits+' sinais de atividade';
+  const details=()=>inspect('Instalação',el('p',version),el('p',time),el('p',d.expires>Date.now()?'Atestado válido até '+formatTime(d.expires):'Atestado expirado'),hashes(d.hash,d.id));
+  const more=()=>inspect('Ações da instalação',el('code',d.id),el('p',d.banned?'O acesso dependerá também da OB e da integridade.':'O bloqueio impede operações protegidas e preserva o uso local.'),
+    action('Copiar identificador',()=>navigator.clipboard.writeText(d.id)),
+    action(d.banned?'Desbanir dispositivo':'Banir dispositivo',async()=>{
+      await api('/api/admin/ban',jsonPost({id:d.id,banned:!d.banned}));inspector.close();await presence();
+    },!d.banned));
+  actions.append(action('Detalhes',details),action('Logs',()=>logs(d)),action('Ver OB',async()=>{
+    const rows=await api('/api/admin/obs');
+    const ob=rows.find(r=>r.code===d.code && r.hash===d.hash);
+    if(ob)changeOb(ob);
+    else inspect('OB indisponível',el('p','O APK não está no catálogo.'),hashes(d.hash));
+  }),action('Mais…',more));
+  item.append(head,el('p',version+(info.android?' · Android API '+info.android:'')),el('time',time,'muted'),actions);
+  return item;
+}
+$('#usage-filter').onchange=$('#usage-ob').onchange=()=>filterDevices(onlyOnline);
+function logs(device){
+  const filters=el('div','','log-filters'),list=el('div','','events');
+  const field=(title,input)=>{
+    const label=el('label',title);label.append(input);filters.append(label);return input;
+  };
+  const level=field('Gravidade',el('select'));
+  for(const [value,text] of [['','Todas'],['ERROR','Erros'],['WARN','Avisos'],['INFO','Informações']])level.add(new Option(text,value));
+  const from=field('De',el('input')),to=field('Até',el('input'));
+  from.type=to.type='datetime-local';
+  let last,seq=0;
+  const more=action('Carregar mais',()=>read(true));
+  const note=el('p','','hint');
+  async function read(append=false){
+    const n=++seq;
+    more.hidden=true;
+    if(!append){list.replaceChildren();last=null;}
+    note.textContent='Carregando…';
+    const q=new URLSearchParams({id:device.id,level:level.value});
+    if(from.value)q.set('from',Date.parse(from.value));
+    if(to.value)q.set('to',Date.parse(to.value)+59999);
+    if(last){q.set('seq',last.seq);q.set('at',last.at);}
+    try{
+      const result=await api('/api/admin/logs?'+q);
+      if(seq!==n)return;
+      for(const e of result.items){
+        const data=JSON.parse(e.data);
+        const row=el('div','','event');
+        row.append(el('time',new Date(e.at).toLocaleString('pt-BR')),el('strong',e.level),el('span',data.source+' · '+data.context));
+        list.append(row);last=e;
+      }
+      more.hidden=!result.more;
+      note.textContent=last?list.children.length+' eventos · hora local':'Sem eventos no intervalo.';
+    }catch(e){if(seq===n)note.textContent=e.message;}
+  }
+  filters.onchange=()=>read();
+  inspect('Logs · '+device.id.slice(0,10),filters,note,list,more);
+  read();
+}
+let metricSeq=0;
+async function loadMetrics(){
+  const n=++metricSeq,root=$('#numbers');
+  root.textContent='Agregando atividade…';
+  try{
+    const data=await api('/api/admin/metrics?days='+$('#period').value);
+    if(n!==metricSeq)return;
+    const group = (heading, values) => {
+      const block = el('section', '', 'stack');
+      const stats = el('div', '', 'metrics');
+      stats.append(...values.map(([label,value]) => metric(label, countLabel(value))));
+      block.append(el('h2', heading), stats);
+      return block;
+    };
+    const period = group('Últimos ' + $('#period').value + ' dias', [
+      ['Dispositivos ativos', data.active], ['Downloads R2 enviados', data.downloads], ['Erros registrados', data.errors]
+    ]);
+    const current = group('Base atual', [
+      ['Instalações', data.total], ['Versões antigas', data.old], ['Dispositivos banidos', data.banned]
+    ]);
+    const versions = el('section', '', 'card stack');
+    versions.append(el('h2', 'Instalações por OB'), distribution(data.obs));
+    const activity = el('section', '', 'card stack');
+    activity.append(el('h2', 'Dispositivos ativos por dia'));
+    const peak = Math.max(1, ...data.series.map(row => row.devices));
+    for (const day of data.series) {
+      const row = el('div', '', 'meter');
+      const bar = el('progress');
+      bar.max = peak;
+      bar.value = day.devices;
+      bar.setAttribute('aria-label', day.day);
+      row.append(el('span', day.day.split('-').reverse().join('/')), bar, el('strong', countLabel(day.devices)));
+      activity.append(row);
+    }
+    if (!data.series.length) activity.append(el('p', 'Ainda não há atividade registrada no período.', 'muted'));
+    root.replaceChildren(period, activity, current, versions);
+  }catch(e){if(!goToLogin(e))root.textContent=e.message;}
+}
+$('#period').onchange=loadMetrics;
 start();

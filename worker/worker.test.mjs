@@ -261,3 +261,179 @@ test("only an authenticated same-origin deletion can purge withdrawn publication
   assert.deepEqual((await audience(env.DB,3,140)).map(row=>row.code),[134,133,132]);
   assert.equal((await send([a])).status,409);
 });
+
+const artifact={versionCode:133,versionName:"OB55",sha256:APK_HASH,size:APK.length,signerSha256:SIGNER,commit:COMMIT,parts:[APK_HASH]};
+const post=body=>({method:"POST",body,auth:true});
+test("signed parts, atomic registration, OB controls, range continuation and IP quota",async()=>{
+  const {request,env,calls}=fixture();
+  const path="/api/internal/apk/proof",data=await proof(artifact);
+  assert.equal((await request(path,post(data))).status,409);
+  assert.equal(await env.DB.prepare("SELECT * FROM built_apks").first(),null);
+  let stored;
+  env.APK_STORE.put=async(key,body,opts)=>{
+    const bytes=await new Response(body).arrayBuffer();
+    assert.equal(await digest(bytes),opts.sha256);
+    stored={size:bytes.byteLength,checksums:{sha256:await crypto.subtle.digest("SHA-256",bytes)}};
+    return stored;
+  };
+  env.APK_STORE.head=async()=>stored;
+  env.APK_STORE.get=async()=>new Response(APK);
+  const part=await makeHandler()(new Request(SITE+"/api/internal/apk/part/0",{method:"PUT",body:APK,headers:{
+    "CF-Connecting-IP":"192.0.2.10","Content-Length":String(APK.length),"X-Build-Proof":JSON.stringify(data)}}),env);
+  assert.equal(part.status,200);
+  for(let i=0;i<2;i++)assert.equal((await request(path,post(data))).status,201);
+  const obs=await (await request("/api/admin/obs",{auth:true})).json();
+  assert.equal(obs[0].ob,"OB55");
+  assert.equal(obs[0].method,"r2");
+  assert.equal((await request("/api/admin/releases",post({kind:"apk",delivery:"hosted",versionCode:133,title:"Atualizar"}))).status,201);
+  const legacy=await manifest(await request("/api/v1/update?versionCode=132&protocol=3"));
+  assert.equal(legacy.apk.sha256,APK_HASH);
+  const url="/api/v1/apk/133/"+APK_HASH;
+  for(const state of ["retired","suspended","blocked","active"]){
+    assert.equal((await request("/api/admin/obs",post({code:133,hash:APK_HASH,state}))).status,200);
+    const offer=await manifest(await request("/api/v1/update?versionCode=132&protocol=4"));
+    assert.equal(!!offer.apk,state==="active");
+    if(state!=="active")assert.equal((await request(url)).status,404);
+  }
+  const start=await request(url,{headers:{Range:"bytes=0-4"}});
+  assert.equal(start.status,206);
+  assert.equal(await start.text(),dec.decode(APK.slice(0,5)));
+  const rest=await request(url,{headers:{Range:"bytes=5-","X-FCC-Transfer":start.headers.get("X-FCC-Transfer")}});
+  assert.equal(await rest.text(),dec.decode(APK.slice(5)));
+  for(let i=0;i<2;i++)assert.equal(await (await request(url)).text(),dec.decode(APK));
+  const limited=await request(url);
+  assert.equal(limited.status,429);
+  assert.ok(Number(limited.headers.get("Retry-After"))>1190);
+  assert.equal((await (await request("/api/admin/metrics",{auth:true})).json()).downloads,3);
+  await env.DB.prepare("UPDATE transfers SET started=started-1200001").all();
+  assert.equal((await request(url)).status,200);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM transfers WHERE client IS NULL").first()).n,3);
+  assert.equal((await request("/api/admin/builds",{auth:true})).status,200);
+  assert(!calls.some(x=>x.includes("api.github.com")));
+});
+
+test("signed reports, ban/unban, scoped filtering, cursor and replay protection",async()=>{
+  const {env,request}=fixture();
+  const id="d".repeat(64),now=Date.now();
+  const {generateKeyPairSync,sign}=await import("node:crypto");
+  const keys=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+  assert.equal((await request("/api/admin/devices",{auth:true})).status,200);
+  await env.DB.prepare("INSERT INTO devices VALUES(?,?,?,?,?,?,?)").bind(id,133,APK_HASH,
+    keys.publicKey.export({type:"spki",format:"pem"}),now,now-1,now+60000).all();
+  async function report(time){
+    const report=JSON.stringify({model:"Phone",android:34,events:Array.from({length:20},()=>({at:now,
+      level:"ERROR",source:"Update",context:"invalid",extra:"discard"}))});
+    const message="fcc-presence-v2:"+[id,133,APK_HASH,time,await digest(enc.encode(report))].join(":");
+    return request("/api/v1/presence",{method:"POST",body:{id,code:133,hash:APK_HASH,time,report,
+      signature:sign("sha256",Buffer.from(message),keys.privateKey).toString("base64")}});
+  }
+  await env.DB.prepare("INSERT INTO ob_policy VALUES(?,?,'OB55','active','{}')").bind(133,APK_HASH).all();
+  const {sourceHash}=await import("./presence.mjs");
+  const signed=new Request(SITE,{headers:{
+    "X-FCC-ID":id,"X-FCC-Time":String(now),
+    "X-FCC-Signature":sign("sha256",Buffer.from("fcc-update-v1:"+[id,133,APK_HASH,now].join(":")),keys.privateKey).toString("base64")
+  }});
+  for(const [state,status] of [["suspended",423],["blocked",451],["retired",200],["active",200]]){
+    await env.DB.prepare("UPDATE ob_policy SET state=? WHERE code=133").bind(state).all();
+    assert.equal(await sourceHash(env.DB,signed,133),status===200?APK_HASH:"");
+    if(status!==200)assert.equal((await report(now)).status,status);
+  }
+  for(let t=0;t<3;t++) assert.equal((await report(now+t)).status,200);
+  assert.equal((await report(now+2)).status,409);
+  const path="/api/admin/logs?id="+id+"&level=ERROR";
+  assert.equal((await request(path)).status,401);
+  const {items,more}=await (await request(path,{auth:true})).json();
+  assert.equal(items.length,50);assert(more);assert(!items[0].data.includes("discard"));
+  const last=items.at(-1);
+  assert.equal((await (await request(path+"&at="+last.at+"&seq="+last.seq,{auth:true})).json()).items.length,10);
+  for(const banned of [true,false]){
+    assert.equal((await request("/api/admin/ban",post({id,banned}))).status,200);
+    assert.equal((await report(now+3)).status,banned?451:200);
+    assert.equal(await sourceHash(env.DB,signed,133),banned?"":APK_HASH);
+    const page=await (await request("/api/admin/devices?filter=banned",{auth:true})).json();
+    assert.equal(page.count,+banned);
+  }
+});
+
+test("external link is bound to signed bytes before registration and publication",async()=>{
+  const {request,env}=fixture();
+  await request("/api/admin/builds",{auth:true});
+  await env.DB.prepare("INSERT INTO jobs VALUES(133,'OB55','15',unixepoch())").all();
+  await env.DB.prepare("INSERT INTO build_events VALUES(133,'external','queued',NULL,0)").all();
+  const bytes=Uint8Array.of(80,75,3,4,1,2,3);
+  const sha256=await digest(bytes);
+  const data=await proof({...artifact,delivery:"external",size:bytes.length,sha256,parts:[sha256]});
+  const staged=await request("/api/internal/apk/proof",post(data));
+  assert.deepEqual(await staged.json(),{waitingForLink:true});
+  assert.equal(await env.DB.prepare("SELECT * FROM built_apks").first(),null);
+  const {attachLink}=await import("./distribution.mjs");
+  const link={code:133,url:"https://cdn.example.org/apk"};
+  await assert.rejects(attachLink(env,link,SITE,async()=>new Response(Uint8Array.of(80,75,3,4,1,2,5))),{status:409});
+  assert.equal(await env.DB.prepare("SELECT * FROM built_apks").first(),null);
+  await attachLink(env,link,SITE,async()=>new Response(bytes));
+  const {publishManualApk}=await import("./store.mjs");
+  await publishManualApk(env.DB,{versionCode:133,versionName:"OB55",title:"OB55",url:link.url},EMAIL,SIGNER,SITE,async()=>new Response(bytes));
+  const update=await manifest(await request("/api/v1/update?versionCode=132&protocol=4"));
+  assert.equal(update.apk.url,link.url);
+  assert.equal(update.apk.sha256,sha256);
+});
+
+test("automatic build code, signed GitHub events, no GitHub reads for normal refresh",async()=>{
+  const {request,env}=fixture();
+  const {dispatch,builds}=await import("./distribution.mjs");
+  const {createHmac,generateKeyPairSync}=await import("node:crypto");
+  Object.assign(env,{GITHUB_APP_ID:"1",GITHUB_INSTALLATION_ID:"2",WORKFLOW_SECRET:"test",
+    GITHUB_APP_KEY:generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"})});
+  await request("/api/admin/builds",{auth:true});
+  await env.DB.prepare("INSERT INTO jobs VALUES(132,'prev','1',unixepoch())").all();
+  let calls=0;
+  const github=async(url,init)=>{
+    calls++;
+    if(url.endsWith("/access_tokens"))return Response.json({token:"test"});
+    assert.equal(JSON.parse(init.body).inputs.release_version_code,"133");
+    return Response.json({workflow_run_id:15});
+  };
+  await dispatch(env,{ob:"OB55",method:"r2"},github);
+  const date=new Date().toISOString();
+  const body={repository:{full_name:"Jonathha/free-claude-code"},workflow_run:{display_title:"FCC release 133",
+    id:15,path:".github/workflows/git-runtime.yml",head_branch:"main",event:"workflow_dispatch",
+    created_at:date,updated_at:date,status:"completed",conclusion:"failure"}};
+  const path="/api/internal/apk/workflow";
+  const headers={"Content-Length":String(JSON.stringify(body).length)};
+  assert.equal((await request(path,{method:"POST",headers,body})).status,401);
+  headers["X-Hub-Signature-256"]="sha256="+createHmac("sha256","test").update(JSON.stringify(body)).digest("hex");
+  assert.equal((await request(path,{method:"POST",headers,body})).status,200);
+  for(let i=0;i<3;i++)assert.equal((await builds(env,github)).jobs[0].status,"failure");
+  assert.equal(calls,2);
+});
+
+test("durable logs acknowledge committed batches and tolerate a lost response",async()=>{
+  const {env,request}=fixture();
+  const id="e".repeat(64),now=Date.now();
+  const {generateKeyPairSync,sign}=await import("node:crypto");
+  const keys=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+  await request("/api/admin/devices",{auth:true});
+  await env.DB.prepare("INSERT INTO devices VALUES(?,?,?,?,?,?,?)").bind(id,133,APK_HASH,
+    keys.publicKey.export({type:"spki",format:"pem"}),now,now-1,now+60000).all();
+  let time=now;
+  async function send(events){
+    time++;
+    const report=JSON.stringify({model:"Phone",android:34,events});
+    const message="fcc-presence-v2:"+[id,133,APK_HASH,time,await digest(enc.encode(report))].join(":");
+    return request("/api/v1/presence",{method:"POST",body:{id,code:133,hash:APK_HASH,time,report,
+      signature:sign("sha256",Buffer.from(message),keys.privateKey).toString("base64")}});
+  }
+  assert.equal((await (await send([])).json()).logProtocol,1);
+  const events=Array.from({length:121},(_,i)=>({at:now-172800000,level:"WARN",source:"UI",
+    context:"main",uid:i.toString(16).padStart(32,"0")}));
+  assert.equal((await send(events.slice(0,25))).status,400);
+  assert.equal((await send([events[0],{...events[1],uid:"invalid"}])).status,400);
+  assert.equal((await send(events.slice(0,20))).status,200);
+  for(let i=0;i<events.length;i+=20){
+    const batch=events.slice(i,i+20);
+    const response=await send(batch);
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).ack,batch.at(-1).uid);
+  }
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM events WHERE id=?").bind(id).first()).n,121);
+});

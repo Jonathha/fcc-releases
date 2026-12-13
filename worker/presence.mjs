@@ -1,3 +1,4 @@
+import {policy} from "./operations.mjs";
 import { X509Certificate, verify } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { assert, int, safeHash, digest, enc, HttpError } from "./policy.mjs";
@@ -93,7 +94,11 @@ export async function heartbeat(env,body,fetcher) {
   assert(Number.isSafeInteger(stamp)&&Math.abs(now-stamp)<120000,400,"Relógio fora de sincronia.");
   const row=await env.DB.prepare("SELECT * FROM devices WHERE id=?").bind(id).first();
   const identity=[id,code,hash].join(":");
-  const message="fcc-presence-v1:"+identity+":"+stamp;
+  const state=await policy(env.DB,id,code,hash);
+  assert(state!=="banned" && state!=="blocked",451,"Acesso bloqueado.");
+  assert(state!=="suspended",423,"OB suspensa.");
+  const message=body.report===undefined?"fcc-presence-v1:"+identity+":"+stamp:
+    "fcc-presence-v2:"+identity+":"+stamp+":"+await digest(enc.encode(body.report));
   let key=row?.public_key, expires=row?.expires;
   if(!row || row.code!==code || row.hash!==hash || expires<=now || !valid(message,body.signature,key)){
     assert(body.chain,428,"Atestado necessário.");
@@ -110,12 +115,48 @@ export async function heartbeat(env,body,fetcher) {
       throw new HttpError(403,"Não foi possível confirmar a instalação.");
     }
   }
-  const changed=await env.DB.prepare(`INSERT INTO devices(id,code,hash,public_key,seen,signed,expires) VALUES(?,?,?,?,?,?,?)
+  let info={},logs=[];
+  if(body.report!==undefined){
+    assert(typeof body.report==="string" && body.report.length<=6000,400,"Relatório inválido.");
+    let report;
+    try{report=JSON.parse(body.report);}catch{throw new HttpError(400,"JSON inválido.");}
+    assert(typeof report?.model==="string" && report.model.length<=64 && Array.isArray(report.events) && report.events.length<=24,400,"Relatório inválido.");
+    info={model:report.model,android:int(report.android,24,100)};
+    logs=report.events.map(e=>{
+      assert(["WARN","INFO","ERROR"].includes(e.level) && ["App","Agent","UI","DeepSeek-Web","Prévia","Update","Other"].includes(e.source)
+        && ["main","worker","download","verified","limited","invalid","connection"].includes(e.context),400,"Evento inválido.");
+      const entry={at:int(e.at,now-7*86400000,now+120000),level:e.level,source:e.source,context:e.context};
+      if(e.uid!==undefined){
+        assert(typeof e.uid==="string" && /^[0-9a-f]{32}$/.test(e.uid),400,"Identificador inválido.");
+        entry.uid=e.uid;
+      }
+      return entry;
+    });
+  }
+  const db=env.DB;
+  // One transaction accepts a newer heartbeat, its counters and its event batch.
+  // Apply the same replay predicate to every write before advancing the clock.
+  const fresh="NOT EXISTS(SELECT 1 FROM devices WHERE id=? AND signed>=?)";
+  const day=new Date(now).toISOString().slice(0,10);
+  const writes=[
+    db.prepare(`INSERT INTO profiles(id,hits,info) SELECT ?,1,? WHERE ${fresh} ON CONFLICT(id)
+      DO UPDATE SET hits=hits+1,info=CASE WHEN excluded.info='{}' THEN info ELSE excluded.info END`)
+      .bind(id,JSON.stringify(info),id,stamp),
+    db.prepare(`INSERT INTO activity SELECT ?,?,1 WHERE ${fresh} ON CONFLICT(day,id) DO UPDATE SET hits=hits+1`)
+      .bind(day,id,id,stamp)
+  ];
+  if(logs.length)writes.push(db.prepare(`INSERT INTO events(id,at,level,data)
+    SELECT ?,json_extract(value,'$.at'),json_extract(value,'$.level'),value FROM json_each(?) WHERE ${fresh}
+    ON CONFLICT(id,json_extract(data,'$.uid')) WHERE json_extract(data,'$.uid') IS NOT NULL DO NOTHING`)
+    .bind(id,JSON.stringify(logs),id,stamp));
+  writes.push(db.prepare(`INSERT INTO devices(id,code,hash,public_key,seen,signed,expires) VALUES(?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET code=excluded.code,hash=excluded.hash,public_key=excluded.public_key,
     seen=excluded.seen,signed=excluded.signed,expires=excluded.expires WHERE devices.signed<excluded.signed RETURNING id`)
-    .bind(id,code,hash,key,now,stamp,expires).first();
-  assert(changed,409,"Sinal repetido.");
-  return {ok:true};
+    .bind(id,code,hash,key,now,stamp,expires));
+  const results=await db.batch(writes);
+  assert(results.at(-1).results.length,409,"Sinal repetido.");
+  // Advertise support even for empty reports. Acknowledge only after the transaction commits.
+  return {ok:true,state,logProtocol:1,ack:logs.at(-1)?.uid};
 }
 
 export async function sourceHash(db,req,version) {
@@ -124,17 +165,30 @@ export async function sourceHash(db,req,version) {
   const stamp=Number(req.headers.get("X-FCC-Time"));
   if(Math.abs(Date.now()-stamp)>120000 || !Number.isSafeInteger(stamp))return "";
   const row=await db.prepare("SELECT hash,public_key FROM devices WHERE id=? AND code=? AND expires>?").bind(id,version,Date.now()).first();
+  if(row && !["active","retired"].includes(await policy(db,id,version,row.hash)))return "";
   if(row && valid("fcc-update-v1:"+[id,version,row.hash,stamp].join(":"),req.headers.get("X-FCC-Signature")||"",row.public_key))return row.hash;
   return "";
 }
 
-export async function dashboard(db,page,online) {
+export async function dashboard(db,page,online,q=new URLSearchParams()) {
   const cutoff=Date.now()-150000;
-  const [totals,devices,versions]=await db.batch([
+  const from=" FROM devices d LEFT JOIN profiles p USING(id) LEFT JOIN ob_policy o USING(code,hash)";
+  const args=[],filters=[];
+  const mode=q.get("filter");
+  if(online){filters.push("seen>=?");args.push(cutoff);}
+  if(q.get("ob")){filters.push("d.hash=?");args.push(safeHash(q.get("ob")));}
+  if(mode==="old")filters.push("d.code<(SELECT max(apk_version) FROM releases WHERE removed_at IS NULL)");
+  if(mode==="banned")filters.push("p.banned=1");
+  if(mode==="errors")filters.push("EXISTS(SELECT 1 FROM events e WHERE e.id=d.id AND level='ERROR')");
+  const where=filters.length?" WHERE "+filters.join(" AND "):"";
+  const order=mode==="usage"?"hits DESC,seen DESC,id":"seen DESC,id";
+  const [totals,devices,versions,count]=await db.batch([
     db.prepare("SELECT count(*) AS total,count(CASE WHEN seen>=? THEN 1 END) AS online FROM devices").bind(cutoff),
-    db.prepare("SELECT id,code,hash,seen,seen>=? AS online FROM devices WHERE seen>=? ORDER BY seen DESC,id LIMIT 5 OFFSET ?")
-      .bind(cutoff,online?cutoff:0,(page-1)*5),
-    db.prepare("SELECT code,hash,count(*) AS total,count(CASE WHEN seen>=? THEN 1 END) AS online,max(seen) AS last FROM devices GROUP BY code,hash ORDER BY code DESC").bind(cutoff),
+    db.prepare(`SELECT d.id,d.code,d.hash,d.seen,d.expires,d.seen>=? online,coalesce(p.hits,0) hits,
+      p.info,p.banned,o.name,coalesce(o.state,'active') state`+from+where+" ORDER BY "+order+" LIMIT 5 OFFSET ?")
+      .bind(cutoff,...args,(page-1)*5),
+    db.prepare("SELECT d.code,d.hash,o.name,count(*) total,sum(seen>=?) online,max(seen) last FROM devices d LEFT JOIN ob_policy o USING(code,hash) GROUP BY d.code,d.hash ORDER BY d.code DESC").bind(cutoff),
+    db.prepare("SELECT count(*) n"+from+where).bind(...args)
   ]);
-  return {...totals.results[0],devices:devices.results,versions:versions.results};
+  return {...totals.results[0],count:count.results[0].n,devices:devices.results,versions:versions.results};
 }

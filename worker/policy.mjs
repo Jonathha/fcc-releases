@@ -35,7 +35,7 @@ export const safeHash = value => {
   return value;
 };
 
-export async function boundedBody(request, limit = 12_000) {
+export async function boundedBytes(request, limit) {
   const type = request.headers.get("Content-Type")?.split(";")[0]?.trim()?.toLowerCase();
   assert(type === "application/json", 415, "Envie JSON.");
   const length = request.headers.get("Content-Length");
@@ -64,6 +64,11 @@ export async function boundedBody(request, limit = 12_000) {
     bytes.set(chunk, offset);
     offset += chunk.length;
   }
+  return bytes;
+}
+
+export async function boundedBody(request, limit = 12_000) {
+  const bytes=await boundedBytes(request,limit);
   try {
     return JSON.parse(dec.decode(bytes));
   } catch {
