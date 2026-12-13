@@ -6,8 +6,10 @@ D1. A distribuição aceita tanto APKs do painel quanto links externos. O R2 arm
 
 ## Provisionamento
 
-- Configure o D1 `fcc-releases` no binding `DB` e aplique as migrações com
-  `wrangler d1 migrations apply fcc-releases --remote`.
+- Configure o D1 `fcc-releases` no binding `DB`. Só use
+  `wrangler d1 migrations apply fcc-releases --remote` em um banco novo e vazio.
+  No banco existente, preserve os dados e use o fluxo aditivo de **Atualizar site**:
+  a migração histórica `0006_apk_only.sql` remove dados e tabelas de conteúdo.
 - Crie o bucket privado com `wrangler r2 bucket create fcc-release-apks`. O
   binding `APK_STORE` está declarado em `wrangler.toml`.
 - Configure `APK_CERT_SHA256` com a impressão digital oficial do certificado

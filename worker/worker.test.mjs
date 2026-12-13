@@ -304,6 +304,20 @@ test("signed parts, atomic registration, OB controls, range continuation and IP 
   const limited=await request(url);
   assert.equal(limited.status,429);
   assert.ok(Number(limited.headers.get("Retry-After"))>1190);
+  const ticket=start.headers.get("X-FCC-Transfer");
+  assert.equal(rest.headers.get("X-FCC-Transfer"),ticket);
+  // Delivery can fail after the server has closed the stream, and retries can
+  // have the same offset or the last ticket seen before the interruption.
+  const retried=await request(url,{headers:{Range:"bytes=5-","X-FCC-Transfer":ticket}});
+  assert.equal(retried.status,206);
+  assert.equal(await retried.text(),dec.decode(APK.slice(5)));
+  const advanced=await request(url,{headers:{Range:"bytes=6-","X-FCC-Transfer":ticket}});
+  assert.equal(advanced.status,206);
+  assert.equal(await advanced.text(),dec.decode(APK.slice(6)));
+  for(const [range,token] of [["bytes=5-",ticket],["bytes=6-","wrong"],["bytes=0-",ticket]]){
+    assert.equal((await request(url,{headers:{Range:range,"X-FCC-Transfer":token}})).status,429);
+  }
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM transfers").first()).n,3);
   assert.equal((await (await request("/api/admin/metrics",{auth:true})).json()).downloads,3);
   await env.DB.prepare("UPDATE transfers SET started=started-1200001").all();
   assert.equal((await request(url)).status,200);
@@ -403,9 +417,25 @@ test("automatic build code, signed GitHub events, no GitHub reads for normal ref
   const path="/api/internal/apk/workflow";
   const headers={"Content-Length":String(JSON.stringify(body).length)};
   assert.equal((await request(path,{method:"POST",headers,body})).status,401);
-  headers["X-Hub-Signature-256"]="sha256="+createHmac("sha256","test").update(JSON.stringify(body)).digest("hex");
-  assert.equal((await request(path,{method:"POST",headers,body})).status,200);
-  for(let i=0;i<3;i++)assert.equal((await builds(env,github)).jobs[0].status,"failure");
+  async function event(changes){
+    const event={...body,workflow_run:{...body.workflow_run,...changes}};
+    const payload=JSON.stringify(event);
+    const sig=createHmac("sha256","test").update(payload).digest("hex");
+    assert.equal((await request(path,{method:"POST",body:event,headers:{
+      "Content-Length":String(payload.length),"X-Hub-Signature-256":"sha256="+sig
+    }})).status,200);
+  }
+  const state=async()=>(await builds(env,github)).jobs[0].status;
+  await event({status:"in_progress",conclusion:null,id:999});
+  assert.equal(await state(),"queued");
+  await event({status:"in_progress",conclusion:null});
+  assert.equal(await state(),"in_progress");
+  await event({status:"requested",conclusion:null});
+  assert.equal(await state(),"in_progress");
+  await event({});
+  await event({});
+  await event({status:"in_progress",conclusion:null});
+  for(let i=0;i<3;i++)assert.equal(await state(),"failure");
   assert.equal(calls,2);
 });
 

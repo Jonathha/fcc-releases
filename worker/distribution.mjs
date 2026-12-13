@@ -105,9 +105,8 @@ export async function builds(env,fetcher,sync=false) {
       for (const job of pending) {
         const run = runs.find(r => job.run ? String(r.id)===job.run : r.display_title==="FCC release "+job.code && Date.parse(r.created_at)>=job.created*1000-5000);
         if(run){
-          await recordRun(db,job.code,run);
-          job.run=String(run.id);
-          job.status=run.conclusion==="success"?"missing":run.conclusion||run.status;
+          const state=await recordRun(db,job.code,run);
+          if(state)Object.assign(job,state);
         }
       }
     } catch {error="Não foi possível consultar o GitHub App.";}

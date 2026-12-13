@@ -50,13 +50,19 @@ export async function workflow(req,env){
 
 export async function recordRun(db,code,run){
   const status=run.conclusion==="success"?"missing":run.conclusion||run.status;
-  const time=Date.parse(run.updated_at);
-  if(!Number.isFinite(time))return;
-  await db.prepare("UPDATE jobs SET run=? WHERE code=? AND run IS NULL AND created<=?").bind(String(run.id),code,Date.parse(run.created_at)/1000+5).all();
-  await db.prepare(`UPDATE build_events SET status=?,updated=? WHERE code=? AND updated<=?
-    AND status NOT IN ('ready','link','failure','cancelled','timed_out','missing','deleting','deleted')
-    AND EXISTS(SELECT 1 FROM jobs WHERE code=? AND (run=? OR run IS NULL) AND created<=?)`)
-    .bind(status,time,code,time,code,String(run.id),Date.parse(run.created_at)/1000+5).all();
+  const pending=["requested","queued","waiting","pending","in_progress"];
+  const terminal=["missing","failure","cancelled","timed_out","action_required","neutral","skipped","stale","startup_failure"];
+  const time=Date.parse(run.updated_at), created=Date.parse(run.created_at)/1000+5;
+  if(!Number.isFinite(time)||!Number.isFinite(created)||![...pending,...terminal].includes(status))return;
+  await db.batch([
+    db.prepare("UPDATE jobs SET run=? WHERE code=? AND run IS NULL AND created<=?").bind(String(run.id),code,created),
+    db.prepare(`UPDATE build_events SET status=?,updated=? WHERE code=? AND updated<=?
+      AND status IN ('unknown','requested','queued','waiting','pending','in_progress')
+      AND (status!='in_progress' OR ?)
+      AND EXISTS(SELECT 1 FROM jobs WHERE code=? AND run=? AND created<=?)`)
+      .bind(status,time,code,time,+(!pending.includes(status)||status==="in_progress"),code,String(run.id),created)
+  ]);
+  return db.prepare("SELECT j.run,e.status FROM jobs j JOIN build_events e USING(code) WHERE j.code=?").bind(code).first();
 }
 
 export async function policy(db,id,code,hash){

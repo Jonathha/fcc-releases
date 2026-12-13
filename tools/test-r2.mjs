@@ -35,6 +35,11 @@ const site='https://host.test'
 for(const [index,body] of pieces.entries()){
  const r=await mf.dispatchFetch(site+'/api/internal/apk/part/'+index,{method:'PUT',headers:{'X-Build-Proof':proof},body})
  console.log(r.status,await r.text());assert.equal(r.status,200)
+ if(index===0){
+  const incomplete=await mf.dispatchFetch(site+'/api/internal/apk/proof',{method:'POST',headers:{'content-type':'application/json'},body:proof})
+  assert.equal(incomplete.status,409);await incomplete.text()
+  assert.equal(await db.prepare("SELECT 1 FROM built_apks WHERE version_code=133").first(),null)
+ }
 }
 const r=await mf.dispatchFetch(site+'/api/internal/apk/proof',{method:'POST',headers:{'content-type':'application/json'},body:proof})
 console.log(r.status,await r.text());assert.equal(r.status,201)
@@ -55,14 +60,21 @@ assert.notEqual(invalid.status,200)
 const check=await mf.dispatchFetch(path)
 assert.equal(hash(Buffer.from(await check.arrayBuffer())),hash(bytes))
 assert.equal((await mf.dispatchFetch(path)).status,429)
+const resumeHeaders={range:'bytes=33554430-', 'X-FCC-Transfer':res.headers.get('X-FCC-Transfer')}
+for(let i=0;i<2;i++){
+ const retry=await mf.dispatchFetch(path,{headers:resumeHeaders})
+ assert.equal(retry.status,206);assert.equal(retry.headers.get('X-FCC-Transfer'),resumeHeaders['X-FCC-Transfer'])
+ assert.deepEqual(Buffer.from(await retry.arrayBuffer()),bytes.subarray(33554430))
+}
+assert.equal((await db.prepare("SELECT COUNT(*) n FROM transfers").first()).n,3)
 const {removeR2}=await import('file://'+dir+'/distribution.mjs')
 const bucket=await mf.getR2Bucket("APK_STORE")
 const removal={code:133,hash:hash(bytes)}
 await removeR2({DB:db,APK_STORE:bucket},removal,"local-test")
 assert.equal((await bucket.list({prefix:'releases/'+removal.hash+'/'})).objects.length,0)
 assert.equal((await mf.dispatchFetch(path)).status,404)
-const retry=await mf.dispatchFetch(site+'/api/internal/apk/part/0',{method:'PUT',headers:{'X-Build-Proof':proof},body:pieces[0]})
-assert.equal(retry.status,409)
+const retry=await mf.dispatchFetch(site+'/api/internal/apk/part/0',{method:'PUT',headers:{'X-Build-Proof':proof},body:Buffer.of(4)})
+assert.equal(retry.status,409);await retry.text()
 const withdrawn=await mf.dispatchFetch(site+'/api/v1/update?versionCode=132&protocol=4')
 assert.equal(JSON.parse(Buffer.from((await withdrawn.json()).payload,'base64url')).apk,null)
 console.log("R2/D1 OK",bytes.length)

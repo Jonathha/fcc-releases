@@ -10,11 +10,13 @@ export async function transfer(req,db,hash,file,headers){
     return new Response(null,{status:416,headers:{"Content-Range":"bytes */"+size}});
   }
   const client=await digest(enc.encode("fcc-download:"+req.headers.get("CF-Connecting-IP").toLowerCase()));
-  const now=Date.now(),cut=now-1200000,ticket=crypto.randomUUID();
+  const now=Date.now(),cut=now-1200000;
   const old=req.headers.get("X-FCC-Transfer");
-  // A continuation rotates its capability. A new full GET always costs a slot.
-  const resumed=start>0 && old && await db.prepare(`UPDATE transfers SET ticket=?,pos=? WHERE ticket=? AND client=? AND hash=?
-    AND pos<? AND started>? AND complete=0 RETURNING ticket`).bind(ticket,start,old,client,hash,start,cut).first();
+  // Keep the same ticket if a continuation loses its headers or any bytes.
+  // A finished server stream does not prove the client received its final bytes.
+  const resumed=start>0 && old && await db.prepare(`UPDATE transfers SET pos=? WHERE ticket=? AND client=? AND hash=?
+    AND pos<=? AND started>? RETURNING ticket`).bind(start,old,client,hash,start,cut).first();
+  const ticket=resumed?.ticket??crypto.randomUUID();
   if(!resumed){
     const opened=await db.prepare(`INSERT INTO transfers(ticket,client,hash,started,pos)
       SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM transfers WHERE client=? AND started>?)<3 RETURNING ticket`)
