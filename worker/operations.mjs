@@ -93,7 +93,20 @@ coalesce(json_extract(o.metadata,'$.date'),s.ready) built,
 (SELECT min(created_at) FROM releases WHERE apk_version=a.code AND apk_sha256=a.hash) released,
 EXISTS(SELECT 1 FROM releases WHERE apk_version=a.code AND apk_sha256=a.hash AND removed_at IS NULL) live
 FROM artifacts a LEFT JOIN ob_policy o USING(code,hash) LEFT JOIN staged s USING(code,hash)
-LEFT JOIN r2_removals d USING(code,hash) LEFT JOIN usage u USING(code,hash) ORDER BY a.code DESC`;
+LEFT JOIN r2_removals d USING(code,hash) LEFT JOIN usage u USING(code,hash)
+WHERE json_extract(o.metadata,'$.removedAt') IS NULL ORDER BY a.code DESC`;
+
+export async function removeOb(db,body){
+  const code=int(body?.code,1),hash=safeHash(body?.hash);
+  // Keep the APK, its integrity proof and the existing access policy independent of the OB list.
+  const row=await db.prepare(`INSERT INTO ob_policy(code,hash,name,metadata)
+    SELECT code,hash,ob,json_object('removedAt',unixepoch()) FROM (${catalog}) WHERE code=? AND hash=?
+    ON CONFLICT(code,hash) DO UPDATE SET metadata=json_set(ob_policy.metadata,'$.removedAt',unixepoch())
+    RETURNING code`).bind(Date.now()-150000,code,hash).first();
+  assert(row||await db.prepare(`SELECT 1 FROM ob_policy WHERE code=? AND hash=?
+    AND json_extract(metadata,'$.removedAt') IS NOT NULL`).bind(code,hash).first(),404,"OB não encontrada.");
+  return {deleted:true};
+}
 
 export async function operations(db,page,q,body){
   const now=Date.now();

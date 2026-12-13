@@ -326,6 +326,42 @@ test("signed parts, atomic registration, OB controls, range continuation and IP 
   assert(!calls.some(x=>x.includes("api.github.com")));
 });
 
+test("deleting one OB hides only that record and keeps its APK, publication and policy",async()=>{
+  const {env,request}=fixture();
+  const route="/api/admin/obs", body={code:133,hash:APK_HASH};
+  const del={method:"DELETE",auth:true,body};
+  const list=async()=>await (await request(route,{auth:true})).json();
+  await list();
+  await env.DB.prepare("INSERT INTO built_apks(version_code,version_name,url,sha256,size,signer_sha256,commit_sha) VALUES(?,?,?,?,?,?,?)")
+    .bind(133,"OB55","urn:fcc:build:133:"+APK_HASH,APK_HASH,APK.length,SIGNER,COMMIT).all();
+  await env.DB.prepare("INSERT INTO staged VALUES(?,?,1,unixepoch())").bind(133,APK_HASH).all();
+  const key="releases/"+APK_HASH+"/0";
+  await env.APK_STORE.put(key,APK,{});
+  const other="f".repeat(64);
+  await env.DB.prepare("INSERT INTO release_identities VALUES(?,?,?)").bind(133,other,1).all();
+  assert.equal((await request("/api/admin/releases",post({kind:"apk",delivery:"hosted",versionCode:133,title:"Atualizar"}))).status,201);
+  assert.equal((await request(route,post({...body,state:"blocked"}))).status,200);
+  assert.equal((await request(route,{...del,auth:false})).status,401);
+  assert.equal((await request(route,{...del,origin:"https://other.test"})).status,403);
+  assert.equal((await request(route,{...del,body:{...body,code:999}})).status,404);
+  assert.equal((await list()).length,2);
+  for(let i=0;i<2;i++){
+    const response=await request(route,del);
+    assert.equal(response.status,200);
+    assert.deepEqual(await response.json(),{deleted:true});
+  }
+  assert.deepEqual((await list()).map(x=>x.hash),[other]);
+  assert.equal((await request(route,post({...body,state:"active"}))).status,404);
+  assert.equal((await env.DB.prepare("SELECT state FROM ob_policy WHERE code=? AND hash=?").bind(133,APK_HASH).first()).state,"blocked");
+  assert.equal((await env.DB.prepare("SELECT count(*) n FROM releases WHERE apk_version=133 AND removed_at IS NULL").first()).n,1);
+  assert.equal((await env.DB.prepare("SELECT count(*) n FROM built_apks WHERE version_code=133").first()).n,1);
+  assert.equal((await env.APK_STORE.head(key)).size,APK.length);
+  const download=await request("/api/admin/download/133/"+APK_HASH,{auth:true});
+  assert.equal(download.status,200);
+  assert.equal(await download.text(),dec.decode(APK));
+  assert.equal((await request("/api/v1/apk/133/"+APK_HASH)).status,404);
+});
+
 test("signed reports, ban/unban, scoped filtering, cursor and replay protection",async()=>{
   const {env,request}=fixture();
   const id="d".repeat(64),now=Date.now();

@@ -805,10 +805,23 @@ function changeOb(ob){
   select.value=ob.state;
   select.onchange=()=>help.textContent=effects[select.value];
   const label=el('label','Estado de '+ob.ob);label.append(select);
-  inspect('Gerenciar OB',label,help,action('Salvar estado',async()=>{
+  const controls=el('div','','row-actions');
+  controls.append(action('Apagar OB',async()=>{
+    if(!await confirmPublish({
+      title:'Apagar esta OB?',
+      message:'A OB sai da lista em definitivo. O APK, as publicações e as regras de acesso não mudam.',
+      preview:ob.ob+' · código '+ob.code,
+      action:'Apagar OB',destructive:true
+    }))return;
+    const result=await api('/api/admin/obs',{...jsonPost({code:ob.code,hash:ob.hash}),method:'DELETE'});
+    if(!result.deleted)throw new Error('Exclusão da OB não confirmada.');
+    inspector.close();await loadObs();
+    feedback('OB apagada. O APK foi preservado.');
+  },true),action('Salvar estado',async()=>{
     await api('/api/admin/obs',jsonPost({code:ob.code,hash:ob.hash,state:select.value}));
     inspector.close();await loadObs();
   }));
+  inspect('Gerenciar OB',label,help,controls);
 }
 async function loadObs(){
   const list=$('#ob-list');

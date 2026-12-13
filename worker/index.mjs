@@ -1,4 +1,4 @@
-import {operations,workflow} from "./operations.mjs";
+import {operations,removeOb,workflow} from "./operations.mjs";
 import {transfer} from "./transfers.mjs";
 import {siteUpdateStatus,requestSiteUpdate} from "./site-update.mjs";
 import {setup,dispatch,builds,removeR2,receivePart,registerArtifact,attachLink,stagedFile,changeRelease} from "./distribution.mjs";
@@ -85,6 +85,10 @@ export function makeHandler(fetcher=fetch) {
         }
         const op=/^\/api\/admin\/(obs|ban|metrics|logs|link)$/.exec(p)?.[1];
         if(op){
+          if(m==="DELETE" && op==="obs"){
+            sameOrigin(req);
+            return json(await removeOb(env.DB,await boundedBody(req,500)));
+          }
           if(m==="POST" && ["obs","ban","link"].includes(op)){
             sameOrigin(req);
             const body=await boundedBody(req,3000);
