@@ -7,8 +7,8 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
-<link rel="stylesheet" href="/console.css?v=6">
-<script type="module" src="/admin.js?v=console9"></script>
+<link rel="stylesheet" href="/console.css?v=7">
+<script type="module" src="/admin.js?v=console11"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -66,17 +66,17 @@
      </section>
    </section>
    <section id="compilacoes" class="panel" hidden>
-     <div class="section-heading"><div><p class="eyebrow">GitHub App</p><h1 tabindex="-1">Compilações</h1><p class="lede">Gere o APK assinado a partir da main. Ele fica privado até a publicação.</p></div><button type="button" class="button secondary" id="sync-builds">Atualizar</button></div>
+     <div class="section-heading"><div><p class="eyebrow">GitHub App</p><h1 tabindex="-1">Compilações</h1><p class="lede">Gere o APK assinado a partir da main. Ele fica privado até a publicação.</p></div><button type="button" class="button secondary" id="sync-builds"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v5h-5M4 20v-5h5M4 9a8.5 8.5 0 0 1 14-3l2 3M20 15a8.5 8.5 0 0 1-14 3l-2-3"/></svg>Atualizar</button></div>
      <section class="card stack">
        <div class="section-heading compact"><h2>Gerar APK</h2><span id="connection" role="status" class="badge neutral">Consultando…</span></div>
-       <p class="hint">Escolha a versão antes de compilar. O APK assinado vai para o R2 privado e só é oferecido aos usuários após a publicação em Distribuição.</p>
-       <div class="form-actions"><button type="button" id="generate" class="button primary" disabled>Gerar APK</button></div>
+       <p class="hint">O APK assinado fica privado no R2. Após a compilação, libere a OB em <a href="#obs" class="quiet-link">OB das Versões</a> para autorizar instalações.</p>
+       <div class="form-actions"><button type="button" id="generate" class="button primary" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"/></svg>Gerar APK</button></div>
        <p id="build-status" class="hint" role="status"></p>
      </section>
      <section class="card stack"><h2>Fila e arquivos</h2><div id="builds"></div></section>
    </section>
    <section class="panel" id="obs" hidden>
-     <div class="section-heading"><div><p class="eyebrow">Acesso ao serviço</p><h1 tabindex="-1">OB das Versões</h1><p class="lede">Gerencie cada APK e as instalações vinculadas a ele.</p></div><button class="button secondary" id="reload-obs">Atualizar</button></div>
+     <div class="section-heading"><div><p class="eyebrow">Acesso ao serviço</p><h1 tabindex="-1">OB das Versões</h1><p class="lede">Libere instalações verificadas aqui. Para oferecer uma atualização, use Distribuição.</p></div><button class="button secondary" id="reload-obs"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v5h-5M4 20v-5h5M4 9a8.5 8.5 0 0 1 14-3l2 3M20 15a8.5 8.5 0 0 1-14 3l-2-3"/></svg>Atualizar</button></div>
      <div id="ob-list" class="stack" aria-live="polite"></div>
    </section>
    <section class="panel" id="metricas" hidden>
@@ -85,7 +85,7 @@
    </section>
    <dialog id="inspector" aria-labelledby="inspect-title"><div class="dialog-content"><div class="section-heading compact"><h2 id="inspect-title"></h2><button class="button secondary" type="button" id="dismiss">Fechar</button></div><div id="inspect-body" class="stack"></div><p role="status" id="inspect-message"></p></div></dialog>
    <section id="site" class="panel" hidden>
-     <div class="section-heading"><div><p class="eyebrow">GitHub e Cloudflare</p><h1 tabindex="-1">Atualizar site</h1><p class="lede">Atualize o site pela main do FCC Releases. O painel confirma a implantação e aplica as novas migrações do D1.</p></div><button type="button" class="button secondary" id="site-check">Verificar status</button></div>
+     <div class="section-heading"><div><p class="eyebrow">GitHub e Cloudflare</p><h1 tabindex="-1">Atualizar site</h1><p class="lede">Atualize o site pela main do FCC Releases. O painel confirma a implantação e aplica as novas migrações do D1.</p></div><button type="button" class="button secondary" id="site-check"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v5h-5M4 20v-5h5M4 9a8.5 8.5 0 0 1 14-3l2 3M20 15a8.5 8.5 0 0 1-14 3l-2-3"/></svg>Verificar status</button></div>
      <section class="card stack">
        <div class="section-heading compact"><h2>Versão do painel</h2><span id="site-badge" class="badge neutral">Consultando…</span></div>
        <div class="pair">
@@ -99,7 +99,7 @@
      </section>
    </section>
    <section id="dispositivos" class="panel" hidden>
-     <div class="section-heading"><div><p class="eyebrow">Atividade do app</p><h1 tabindex="-1">Dispositivos</h1><p class="lede">Um ID por dispositivo e perfil Android verificado. Online indica atividade nos últimos 150 segundos.</p></div></div>
+     <div class="section-heading"><div><p class="eyebrow">Atividade do app</p><h1 tabindex="-1">Dispositivos</h1><p class="lede">Um ID por dispositivo e perfil Android verificado. A saída do app encerra a presença. Sem aviso de saída, ela expira em 150 segundos.</p></div></div>
      <section class="card stack">
        <div class="section-heading compact"><div class="segmented"><button type="button" aria-pressed="true" id="show-all">Todos</button><button type="button" aria-pressed="false" id="show-online">Online</button></div><span id="device-count" class="hint" role="status"></span></div>
        <div class="pair"><label>Exibir<select id="usage-filter"><option value="usage">Mais utilizados</option><option value="recent">Atividade recente</option><option value="old">Versões antigas</option><option value="banned">Banidos</option><option value="errors">Com erros</option></select></label><label>OB<select id="usage-ob"><option value="">Todas as OBs</option></select></label></div>
@@ -108,19 +108,19 @@
      </section>
    </section>
    <section id="atualizacoes" class="panel" hidden>
-     <div class="section-heading"><div><p class="eyebrow">Publicação</p><h1 tabindex="-1">Atualizações</h1><p class="lede">Gerencie os links e o público de cada versão.</p></div><a href="#nova" class="button primary">Nova atualização</a></div>
+     <div class="section-heading"><div><p class="eyebrow">Publicação</p><h1 tabindex="-1">Atualizações</h1><p class="lede">Pausar ou retirar uma atualização mantém a OB liberada.</p></div><a href="#nova" class="button primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>Nova atualização</a></div>
      <section class="card stack" aria-label="Histórico de publicação"><div class="segmented" aria-label="Filtrar atualizações" id="filters"><button type="button" aria-pressed="true" data-filter="all">Todas</button><button type="button" data-filter="published" aria-pressed="false">Publicadas</button><button type="button" data-filter="removed" aria-pressed="false">Inativas</button></div><div id="all-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div><button type="button" class="button secondary more-button" id="more-releases" hidden>Carregar atualizações anteriores</button></section>
    </section>
    <section id="nova" class="panel" hidden>
-     <div class="section-heading"><div><a href="#visao-geral" class="quiet-link">Voltar para o painel</a><h1 tabindex="-1">Nova atualização por APK</h1><p class="lede">Escolha um APK gerado ou informe um link direto.</p></div></div>
+     <div class="section-heading"><div><a href="#visao-geral" class="quiet-link">Voltar para o painel</a><h1 tabindex="-1">Nova atualização por APK</h1><p class="lede">Selecione uma OB ativa e o público da atualização.</p></div></div>
      <form class="stack" id="draft-form">
        <section class="card stack" aria-labelledby="apk-title"><h2 id="apk-title">Arquivo da atualização</h2>
-         <label>Origem<select id="source"><option value="">Link externo</option></select></label>
-         <div class="stack" id="external">
-         <label>Versão do APK<input name="versionName" required maxlength="50" placeholder="Ex.: 2.0"></label>
-         <label>Código interno do APK (versionCode)<input name="versionCode" id="apk-build" type="number" min="1" max="2147483647" required placeholder="Ex.: 133"></label>
+         <label>OB liberada<select id="source" required><option value="">Selecione uma OB</option></select></label>
+         <p class="hint" id="source-help">Se a versão não aparece, confira o estado em <a href="#obs" class="quiet-link">OB das Versões</a>.</p>
+         <label id="delivery-label" hidden>Arquivo<select id="delivery"><option value="hosted">APK privado no R2</option><option value="manual">Link externo</option></select></label>
+         <div class="stack" id="external" hidden>
          <label>Link direto do APK<input name="url" id="apk-url" type="text" inputmode="url" required maxlength="2048" autocomplete="url" placeholder="https://arquivos.exemplo.com/free-claude-code.apk" aria-describedby="apk-link-help"></label>
-         <p id="apk-link-help" class="hint">Use um link HTTPS de download direto, sem login.</p>
+         <p id="apk-link-help" class="hint">Use um link HTTPS direto para o mesmo APK assinado. O arquivo deve ter o SHA-256 da OB selecionada.</p>
          </div>
          <label>Quem recebe a atualização<select name="scope"><option value="0">Todas as versões anteriores</option><option value="1">Apenas a versão atual</option><option value="3">Versão atual e duas anteriores</option></select></label>
          <p class="hint" id="scope-help">Os grupos restritos usam o código e o hash das versões publicadas anteriores ao novo APK. Exigem uma instalação verificada.</p>
@@ -146,7 +146,7 @@
       <p id="build-code-help" class="hint"></p>
     </div>
     <label>Nome da OB (opcional)<input name="ob" maxlength="50" placeholder="Ex.: Aurora"></label>
-    <p class="hint">Compilar não publica a atualização.</p>
+    <p class="hint">A nova OB aguardará liberação. O APK ficará privado.</p>
     <div class="form-actions"><button type="button" class="button secondary" id="build-cancel">Cancelar</button><button type="submit" class="button primary" id="build-submit">Iniciar compilação</button></div>
     <p id="build-form-status" role="status" class="hint" hidden></p>
   </form>

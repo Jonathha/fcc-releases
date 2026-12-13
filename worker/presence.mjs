@@ -59,7 +59,9 @@ async function authorities(fetcher) {
 async function attest(chain,env,fetcher,identity,code) {
   assert(Array.isArray(chain)&&chain.length>=2&&chain.length<=8,403,"Atestado ausente.");
   const certs=chain.map(s=>new X509Certificate(Buffer.from(s,"base64")));
-  const {roots,revoked}=await authorities(fetcher);
+  const {roots,revoked}=await authorities(fetcher).catch(()=>{
+    throw new HttpError(503,"P_SERVER");
+  });
   const root=roots.find(x=>x.fingerprint256===certs.at(-1).fingerprint256);
   assert(root,403,"Raiz desconhecida.");
   let expires=Date.now()+30*86400000;
@@ -96,24 +98,27 @@ export async function heartbeat(env,body,fetcher) {
   const identity=[id,code,hash].join(":");
   const state=await policy(env.DB,id,code,hash);
   assert(state!=="banned" && state!=="blocked",451,"Acesso bloqueado.");
+  assert(state!=="pending",423,"OB aguardando liberação.");
   assert(state!=="suspended",423,"OB suspensa.");
   const message=body.report===undefined?"fcc-presence-v1:"+identity+":"+stamp:
     "fcc-presence-v2:"+identity+":"+stamp+":"+await digest(enc.encode(body.report));
   let key=row?.public_key, expires=row?.expires;
   if(!row || row.code!==code || row.hash!==hash || expires<=now || !valid(message,body.signature,key)){
     assert(body.chain,428,"Atestado necessário.");
+    assert(/^[0-9a-f]{64}$/.test(env.APK_CERT_SHA256),503,"P_SERVER");
     const known=await env.DB.prepare(`SELECT 1 FROM built_apks WHERE version_code=? AND sha256=? AND signer_sha256=?
       UNION ALL SELECT 1 FROM releases WHERE apk_version=? AND apk_sha256=? AND kind='apk'
       UNION ALL SELECT 1 FROM release_identities WHERE code=? AND hash=? LIMIT 1`)
       .bind(code,hash,env.APK_CERT_SHA256,code,hash,code,hash).first();
-    assert(known,403,"Versão desconhecida.");
+    assert(known,403,"P_APK");
     try {
       ({key,expires}=await attest(body.chain,env,fetcher,identity,code));
-      assert(valid(message,body.signature,key),403,"Assinatura inválida.");
     } catch(e) {
-      if(e instanceof HttpError)throw e;
-      throw new HttpError(403,"Não foi possível confirmar a instalação.");
+      if(e instanceof HttpError && e.status>=500)throw e;
+      if(e.code==="ERR_METHOD_NOT_IMPLEMENTED" || e.code==="ERR_NOT_IMPLEMENTED")throw new HttpError(503,"P_SERVER");
+      throw new HttpError(403,"P_ATTEST");
     }
+    assert(typeof body.signature==="string" && valid(message,body.signature,key),403,"P_SIG");
   }
   let info={},logs=[];
   if(body.report!==undefined){
@@ -122,6 +127,8 @@ export async function heartbeat(env,body,fetcher) {
     try{report=JSON.parse(body.report);}catch{throw new HttpError(400,"JSON inválido.");}
     assert(typeof report?.model==="string" && report.model.length<=64 && Array.isArray(report.events) && report.events.length<=24,400,"Relatório inválido.");
     info={model:report.model,android:int(report.android,24,100)};
+    assert(report.online===undefined || typeof report.online==="boolean",400,"Estado inválido.");
+    if(report.online===false)info.offlineAt=stamp;
     logs=report.events.map(e=>{
       assert(["WARN","INFO","ERROR"].includes(e.level) && ["App","Agent","UI","DeepSeek-Web","Prévia","Update","Other"].includes(e.source)
         && ["main","worker","download","verified","limited","invalid","connection"].includes(e.context),400,"Evento inválido.");
@@ -172,10 +179,10 @@ export async function sourceHash(db,req,version) {
 
 export async function dashboard(db,page,online,q=new URLSearchParams()) {
   const cutoff=Date.now()-150000;
-  const from=" FROM devices d LEFT JOIN profiles p USING(id) LEFT JOIN ob_policy o USING(code,hash)";
+  const from=" FROM device_presence d LEFT JOIN profiles p USING(id) LEFT JOIN ob_policy o USING(code,hash)";
   const args=[],filters=[];
   const mode=q.get("filter");
-  if(online){filters.push("seen>=?");args.push(cutoff);}
+  if(online){filters.push("live_seen>=?");args.push(cutoff);}
   if(q.get("ob")){filters.push("d.hash=?");args.push(safeHash(q.get("ob")));}
   if(mode==="old")filters.push("d.code<(SELECT max(apk_version) FROM releases WHERE removed_at IS NULL)");
   if(mode==="banned")filters.push("p.banned=1");
@@ -183,11 +190,11 @@ export async function dashboard(db,page,online,q=new URLSearchParams()) {
   const where=filters.length?" WHERE "+filters.join(" AND "):"";
   const order=mode==="usage"?"hits DESC,seen DESC,id":"seen DESC,id";
   const [totals,devices,versions,count]=await db.batch([
-    db.prepare("SELECT count(*) AS total,count(CASE WHEN seen>=? THEN 1 END) AS online FROM devices").bind(cutoff),
-    db.prepare(`SELECT d.id,d.code,d.hash,d.seen,d.expires,d.seen>=? online,coalesce(p.hits,0) hits,
+    db.prepare("SELECT count(*) AS total,count(CASE WHEN live_seen>=? THEN 1 END) AS online FROM device_presence").bind(cutoff),
+    db.prepare(`SELECT d.id,d.code,d.hash,d.seen,d.expires,d.live_seen>=? online,coalesce(p.hits,0) hits,
       p.info,p.banned,o.name,coalesce(o.state,'active') state`+from+where+" ORDER BY "+order+" LIMIT 5 OFFSET ?")
       .bind(cutoff,...args,(page-1)*5),
-    db.prepare("SELECT d.code,d.hash,o.name,count(*) total,sum(seen>=?) online,max(seen) last FROM devices d LEFT JOIN ob_policy o USING(code,hash) GROUP BY d.code,d.hash ORDER BY d.code DESC").bind(cutoff),
+    db.prepare("SELECT d.code,d.hash,o.name,count(*) total,sum(live_seen>=?) online,max(seen) last FROM device_presence d LEFT JOIN ob_policy o USING(code,hash) GROUP BY d.code,d.hash ORDER BY d.code DESC").bind(cutoff),
     db.prepare("SELECT count(*) n"+from+where).bind(...args)
   ]);
   return {...totals.results[0],count:count.results[0].n,devices:devices.results,versions:versions.results};

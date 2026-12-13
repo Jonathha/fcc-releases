@@ -5,7 +5,7 @@ const form = $('#draft-form');
 const dialog = $('#confirm-dialog');
 const notice = $('#dashboard-notice');
 const submit = $('#save-draft');
-const version = $('#apk-build');
+const delivery = $('#delivery');
 const apkUrl = $('#apk-url');
 const recentList = $('#recent-list');
 const selectRecent = $('#select-recent');
@@ -121,7 +121,7 @@ function releaseRow(row, recent = false) {
   }
   if (row.managed && !row.deleted) {
     const actions = el('div', '', 'row-actions');
-    actions.append(action(row.removedAt ? 'Retomar' : 'Pausar', () => change(row, row.removedAt ? 'resume' : 'pause')),
+    actions.append(action(row.removedAt ? 'Retomar' : 'Pausar', () => change(row, row.removedAt ? 'resume' : 'pause'), false, row.removedAt ? 'resume' : 'pause'),
       action('Excluir link', () => change(row, 'delete'), true));
     entry.append(actions);
   } else if (!row.removedAt) {
@@ -338,7 +338,7 @@ async function removeRelease(row) {
 }
 
 function updateSubmit() {
-  submit.disabled = !state.authorized || state.busy;
+  submit.disabled = !state.authorized || state.busy || !source.value;
 }
 
 
@@ -360,15 +360,16 @@ form.addEventListener('submit', async event => {
   const title = String(data.get('title') ?? '').trim();
   const notes = String(data.get('notes') ?? '').trim();
   if (!title) return draftError('Preencha o título.');
+  if (!source.value) return draftError("Selecione uma OB liberada.");
   const requestData = {
     kind: 'apk', title, notes, scope: Number(data.get('scope')),
-    ...(source.value ? { delivery: 'hosted', versionCode: Number(source.value) } :
-      { delivery: 'manual', url: apkUrl.value.trim(), versionCode: Number(version.value), versionName: data.get('versionName').trim() }),
+    delivery: delivery.value, versionCode: Number(source.value),
+    ...(delivery.value === 'manual' ? { url: apkUrl.value.trim(), versionName: source.selectedOptions[0].dataset.name } : {}),
   };
 
   state.busy = true;
   source.disabled = true;
-  version.disabled = true;
+  delivery.disabled = true;
   apkUrl.readOnly = true;
   updateSubmit();
   submit.textContent = 'Publicando…';
@@ -389,7 +390,7 @@ form.addEventListener('submit', async event => {
     if (!goToLogin(error)) draftError(error.message);
   } finally {
     state.busy = false;
-    source.disabled = false;
+    source.disabled = delivery.disabled = false;
     syncSource();
     apkUrl.readOnly = false;
     submit.textContent = 'Publicar';
@@ -418,9 +419,32 @@ function hashes(hash, id) {
   return box;
 }
 
-function action(label, handler, danger = false) {
+const icons = {
+  trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+  ban: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  release: 'M7 10V7a5 5 0 0 1 10 0M5 10h14v11H5zM12 14v3',
+  settings: 'M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8zM13 14h4v6h-4z',
+  pause: 'M8 5v14M16 5v14',
+  resume: 'M6 4l13 8-13 8z',
+  upload: 'M12 16V3M6 9l6-6 6 6M3 14v6h18v-6'
+};
+
+function addIcon(button, name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', icons[name]);
+  svg.append(path);
+  button.prepend(svg);
+  return button;
+}
+
+function action(label, handler, danger = false, icon = danger ? 'trash' : null) {
   const button = el('button', label, 'button secondary' + (danger ? ' danger' : ''));
   button.type = 'button';
+  if (icon) addIcon(button, icon);
   button.addEventListener('click', async () => {
     button.disabled = true;
     try { await handler(); }
@@ -436,7 +460,7 @@ function action(label, handler, danger = false) {
 async function change(row, operation) {
   const del = operation === 'delete';
   const title = del ? 'Excluir link' : operation === 'pause' ? 'Pausar distribuição' : 'Retomar distribuição';
-  if (!await confirmPublish({ title: title + '?', action: title, preview: row.title,
+  if (!await confirmPublish({ title: title + '?', action: title, preview: row.title, destructive: del,
     message: del ? 'O link sai do catálogo em definitivo. O histórico, o hash e o arquivo no R2 permanecem.' :
       operation === 'pause' ? 'A oferta deixa de aparecer nas próximas consultas.' : 'A oferta volta para o público selecionado.' })) return;
   await api('/api/admin/releases/' + row.revision + '/' + operation, jsonPost({}));
@@ -444,12 +468,34 @@ async function change(row, operation) {
   feedback(del ? 'Link excluído.' : operation === 'pause' ? 'Distribuição pausada.' : 'Distribuição retomada.');
 }
 
-function syncSource() {
-  const hosted = Boolean(source.value);
-  $('#external').hidden = hosted;
-  $('#external').querySelectorAll('input').forEach(input => { input.disabled = hosted; });
+function syncSource(reset = false) {
+  const selected = source.selectedOptions[0];
+  const hosted = selected?.dataset.hosted === 'true';
+  delivery.options[0].disabled = !hosted;
+  if (reset || !hosted) delivery.value = hosted ? 'hosted' : 'manual';
+  $('#delivery-label').hidden = !source.value;
+  apkUrl.disabled = $('#external').hidden = !source.value || delivery.value !== 'manual';
+  if (reset) apkUrl.value = '';
+  updateSubmit();
 }
-source.addEventListener('change', syncSource);
+source.addEventListener('change', () => syncSource(true));
+delivery.addEventListener('change', () => syncSource());
+
+function distributionAction(code, url) {
+  if (![...source.options].some(option => option.value === String(code))) {
+    return action('Ver OB', () => { location.hash = 'obs'; });
+  }
+  return action('Distribuir', () => {
+    source.value = String(code);
+    syncSource(true);
+    if (url) {
+      delivery.value = 'manual';
+      apkUrl.value = url;
+      syncSource();
+    }
+    location.hash = 'nova';
+  }, false, 'upload');
+}
 
 const deletingFiles = new Set();
 function removeButton(file) {
@@ -482,17 +528,13 @@ function buildRow(file) {
   const info = el('div');
   const label = file.ob && file.ob !== file.name ? file.ob + ' · versão ' + file.name : file.name;
   info.append(el('h3', label + ' · código ' + file.code),
-    el('p', (file.live ? 'Em distribuição' : 'Privado') + ' · ' +
+    el('p', (file.live ? 'Em distribuição' : 'Privado') + ' · ' + states[file.state] + ' · ' +
       (file.size / 1048576).toFixed(1) + ' MB · ' + formatTime(file.ready * 1000), 'muted'), hashes(file.hash));
   const actions = el('div', '', 'row-actions');
   const download = el('a', 'Baixar APK', 'button secondary');
   download.href = '/api/admin/download/' + file.code + '/' + file.hash;
   download.download = 'fcc-' + file.code + '.apk';
-  actions.append(download, action('Distribuir', () => {
-    source.value = String(file.code);
-    syncSource();
-    location.hash = 'nova';
-  }), removeButton(file));
+  actions.append(addIcon(download, 'download'), distributionAction(file.code), removeButton(file));
   row.append(info, actions);
   return row;
 }
@@ -536,10 +578,17 @@ async function loadBuilds(sync=false) {
     if(!data.error && data.connected && !watching && $('#build-status').textContent.startsWith('Compilação solicitada'))
       $('#build-status').textContent='Confira o resultado na fila abaixo.';
     const selected = source.value;
-    const options = data.files.map(f => new Option(f.name + ' · código ' + f.code, String(f.code)));
-    source.replaceChildren(new Option('Link externo', ''), ...options);
-    if (data.files.some(f => String(f.code) === selected)) source.value = selected;
-    syncSource();
+    const hosted = new Set(data.files.map(file => file.code));
+    const options = data.eligible.map(build => {
+      const label = build.ob === build.name ? build.name : build.ob + ' · versão ' + build.name;
+      const option = new Option(label + ' · código ' + build.code, String(build.code));
+      option.dataset.name = build.name;
+      option.dataset.hosted = String(hosted.has(build.code));
+      return option;
+    });
+    source.replaceChildren(new Option(options.length ? 'Selecione uma OB' : 'Nenhuma OB liberada para atualização', ''), ...options);
+    if (options.some(option => option.value === selected)) source.value = selected;
+    syncSource(selected !== source.value);
     const labels = { unknown:'Envio sem confirmação', deleted:'APK apagado do R2', deleting:'Exclusão pendente no R2', ready:'Link validado', link:'Aguardando link', missing:'Execução concluída sem registro do APK', requested:'Solicitada', queued: 'Na fila', waiting: 'Aguardando aprovação', pending: 'Pendente', in_progress: 'Compilando',
       cancelled: 'Cancelada', success: 'Concluída', failure: 'Falhou', timed_out: 'Tempo esgotado', skipped: 'Ignorada' };
     const rows = data.jobs.filter(j => !data.files.some(f => f.code === j.code)).map(job => {
@@ -553,16 +602,16 @@ async function loadBuilds(sync=false) {
         line.append(run);
       }
       if(job.status==='link')line.append(action('Validar link',()=>linkDialog(job)));
-      if(job.status==='ready' && job.method==='external')line.append(action('Distribuir',()=>{
-        source.value='';syncSource();version.value=job.code;
-        form.elements.versionName.value=job.name;apkUrl.value=job.location;location.hash='nova';
-      }));
+      if(job.status==='ready' && job.method==='external')line.append(distributionAction(job.code,job.location));
       return line;
     });
     rows.push(...data.files.map(buildRow));
     $('#builds').replaceChildren(...(rows.length ? rows : [el('p', 'Nenhuma compilação por aqui ainda.', 'muted')]));
   } catch (error) {
-    if (!goToLogin(error)) $('#build-status').textContent = error.message;
+    if (!goToLogin(error)) {
+      $('#build-status').textContent = error.message;
+      if (!$('#nova').hidden) draftError(error.message);
+    }
   } finally {
     fetchingBuilds = false;
     $('#sync-builds').disabled = false;
@@ -671,6 +720,7 @@ function distribution(versions) {
 
 async function presence() {
   const seq = ++sequence;
+  $('#prev').disabled = $('#next').disabled = true;
   try {
     const data = await api('/api/admin/devices?page=' + devicePage + '&online=' + Number(onlyOnline)+'&filter='+$('#usage-filter').value+'&ob='+$('#usage-ob').value);
     if (seq !== sequence) return;
@@ -695,6 +745,7 @@ async function presence() {
     if (!count) $('#device-list').append(el('p', onlyOnline ? 'Nenhum dispositivo online.' : 'Nenhuma instalação verificada.', 'muted'));
   } catch (error) {
     if (seq === sequence && !goToLogin(error)) {
+      $('#page').textContent = '—';
       $('#checked-at').textContent = 'Atividade indisponível';
       $('#checked-at').classList.remove('current');
       $('#versions').textContent = 'Não foi possível consultar as versões.';
@@ -715,7 +766,7 @@ function filterDevices(online) {
 }
 $('#open-online').onclick = $('#show-online').onclick = () => filterDevices(true);
 $('#show-all').onclick = () => filterDevices(false);
-$('#prev').onclick = () => { devicePage--; presence(); };
+$('#prev').onclick = () => { devicePage = Math.max(1, devicePage - 1); presence(); };
 $('#next').onclick = () => { devicePage++; presence(); };
 let siteData, checkingSite = false, requestingSite = false;
 function siteRevision(id, commit) {
@@ -792,7 +843,7 @@ $('#site-deploy').addEventListener('click', async () => {
 function refresh(initial = false) {
   if (!state.authorized || document.hidden) return;
   if (!inspector.open && (!$('#dispositivos').hidden || !$('#visao-geral').hidden)) presence();
-  if(initial && !$('#obs').hidden) loadObs();
+  if(!$('#obs').hidden && !dialog.open && !inspector.open && (initial || !$('#ob-list details[open]'))) loadObs(!initial);
   if(initial && !$('#metricas').hidden) loadMetrics();
   if ((!$('#compilacoes').hidden && (initial || watching)) || (initial && !$('#nova').hidden)) loadBuilds();
   if (!$('#site').hidden && (initial || siteData?.deploy?.state === 'waiting')) loadSite();
@@ -836,7 +887,7 @@ function linkDialog(job){
       inspector.close();await loadBuilds();
     }));
 }
-const states={active:'Ativa',retired:'Descontinuada',suspended:'Temporariamente suspensa',blocked:'Bloqueada'};
+const states={pending:'Aguardando liberação',active:'Ativa',retired:'Descontinuada',suspended:'Temporariamente suspensa',blocked:'Bloqueada'};
 const effects={
   active:'Permite comunicação normal. A distribuição depende da publicação.',
   retired:'Mantém verificações e atualizações. O APK sai das ofertas.',
@@ -845,7 +896,7 @@ const effects={
 };
 function changeOb(ob){
   const select=el('select'),help=el('p',effects[ob.state],'muted');
-  for(const [value,text] of Object.entries(states)) select.add(new Option(text,value));
+  for(const value of Object.keys(effects)) select.add(new Option(states[value],value));
   select.value=ob.state;
   select.onchange=()=>help.textContent=effects[select.value];
   const label=el('label','Estado de '+ob.ob);label.append(select);
@@ -865,19 +916,37 @@ function changeOb(ob){
     await api('/api/admin/obs',jsonPost({code:ob.code,hash:ob.hash,state:select.value}));
     inspector.close();await loadObs();
   }));
+  controls.lastElementChild.className='button primary';
   inspect('Gerenciar OB',label,help,controls);
 }
-async function loadObs(){
+async function releaseOb(ob){
+  if(!await confirmPublish({
+    title:'Liberar esta OB?',
+    message:'O servidor aceitará instalações verificadas deste APK. A liberação mantém o arquivo privado e não publica uma atualização.',
+    preview:ob.ob+' · código '+ob.code+' · SHA-256 '+ob.hash,
+    action:'Liberar OB'
+  }))return;
+  await api('/api/admin/obs',jsonPost({action:'release',code:ob.code,hash:ob.hash}));
+  await loadObs();
+  feedback(ob.ob+' liberada. Nenhuma atualização foi publicada.');
+}
+
+let obsRequest=0, lastObs='';
+async function loadObs(silent=false){
+  const request=++obsRequest;
   const list=$('#ob-list');
-  list.textContent='Consultando versões…';
+  if(!silent)list.textContent='Consultando versões…';
   try{
     const rows=await api('/api/admin/obs');
+    const snapshot=JSON.stringify(rows);
+    if(request!==obsRequest || (silent && (snapshot===lastObs || dialog.open || inspector.open)))return;
+    lastObs=snapshot;
     list.replaceChildren(...rows.map(ob=>{
       const item=el('article','','card stack ob-entry');
       const head=el('div','','section-heading compact'),title=el('div');
       title.append(el('p','ANDROID · '+ob.code,'eyebrow'),el('h2',ob.ob));
-      head.append(title,el('span',states[ob.state],'badge '+(ob.state==='active'?'good':'neutral')));
-      const distribution=(ob.storage==='deleted'?'APK apagado do R2':ob.storage==='deleting'?'Exclusão pendente no R2':ob.method==='r2'?'Cloudflare R2':ob.method==='external'?'Link externo':'Registro histórico')+' · '+(ob.live && ob.state==='active'?'Disponível':'Fora do catálogo');
+      head.append(title,el('span',states[ob.state],'badge '+(ob.state==='active'?'good':ob.state==='pending'?'pending':ob.state==='blocked'?'retired':'neutral')));
+      const distribution=(ob.storage==='deleted'?'APK apagado do R2':ob.storage==='deleting'?'Exclusão pendente no R2':ob.method==='r2'?'Cloudflare R2':ob.method==='external'?'Link externo':'Registro histórico')+' · '+(ob.live && ob.state==='active'?'Em distribuição':'Sem oferta ativa');
       const info=hashes(ob.hash);
       info.querySelector('summary').textContent='Integridade e versão';
       info.append(el('p','Certificado'),el('code',ob.cert||'Sem prova de compilação registrada'),
@@ -885,16 +954,24 @@ async function loadObs(){
         el('p',ob.built?'Compilado em '+formatTime(ob.built*1000):'Data de compilação indisponível'));
       const foot=el('div','','section-heading compact');
       const controls=el('div','','row-actions');
-      controls.append(action('Gerenciar OB',()=>changeOb(ob)));
+      if(ob.state==='pending'){
+        const release=action('Liberar OB',()=>releaseOb(ob),false,'release');
+        release.className='button primary';
+        controls.append(release);
+      }else controls.append(action('Gerenciar OB',()=>changeOb(ob),false,'settings'));
       if(['stored','deleting'].includes(ob.storage))controls.append(removeButton(ob));
       foot.append(info,controls);
-      item.append(head,el('p',distribution),el('p',ob.active+' online de '+ob.total+' instalações · '+(ob.released?'Lançamento em '+formatTime(ob.released):'Sem publicação'),'muted'),foot);
+      const installs=ob.total===1?'1 instalação':countLabel(ob.total)+' instalações';
+      const publication=ob.released?'Lançamento em '+formatTime(ob.released):'Sem publicação';
+      item.append(head,el('p',distribution),el('p',countLabel(ob.active)+' online de '+installs+' · '+publication,'muted'),foot);
       return item;
     }));
     if(!rows.length)list.textContent='Ainda não há APKs registrados.';
-  }catch(e){if(!goToLogin(e))list.textContent=e.message;}
+  }catch(e){
+    if(request===obsRequest && !goToLogin(e) && !silent){lastObs='';list.textContent=e.message;}
+  }
 }
-$('#reload-obs').onclick=loadObs;
+$('#reload-obs').onclick=()=>loadObs();
 function deviceRow(d){
   const info=JSON.parse(d.info||'{}');
   const item=el('article','','device-entry'),actions=el('div','','device-actions');
@@ -902,13 +979,13 @@ function deviceRow(d){
   const status=d.banned?'Banido':d.state!=='active'?states[d.state]:d.expires<Date.now()?'Revalidar':d.online?'Online':'Offline';
   head.append(el('h3',info.model||'ID '+d.id.slice(0,12)),el('span',status,'badge '+(status==='Online'?'good':'neutral')));
   const version=(d.name||'APK')+' · código '+d.code;
-  const time=formatTime(d.seen)+' · '+d.hits+' sinais de atividade';
+  const time=formatTime(d.seen)+' · '+(d.hits===1?'1 sinal de atividade':countLabel(d.hits)+' sinais de atividade');
   const details=()=>inspect('Instalação',el('p',version),el('p',time),el('p',d.expires>Date.now()?'Atestado válido até '+formatTime(d.expires):'Atestado expirado'),hashes(d.hash,d.id));
   const more=()=>inspect('Ações da instalação',el('code',d.id),el('p',d.banned?'O acesso dependerá também da OB e da integridade.':'O bloqueio impede operações protegidas e preserva o uso local.'),
     action('Copiar identificador',()=>navigator.clipboard.writeText(d.id)),
     action(d.banned?'Desbanir dispositivo':'Banir dispositivo',async()=>{
       await api('/api/admin/ban',jsonPost({id:d.id,banned:!d.banned}));inspector.close();await presence();
-    },!d.banned));
+    },!d.banned,d.banned?null:'ban'));
   actions.append(action('Detalhes',details),action('Logs',()=>logs(d)),action('Ver OB',async()=>{
     const rows=await api('/api/admin/obs');
     const ob=rows.find(r=>r.code===d.code && r.hash===d.hash);

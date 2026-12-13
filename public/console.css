@@ -11,8 +11,46 @@
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
 .pager,.row-actions{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
 .row-actions{justify-content:flex-end}
-.row-actions .button,.pager .button{font-size:.88rem;min-height:42px;padding:.5rem .85rem}
-.danger{color:var(--alert)}
+/* Keep the text and background together for every destructive action. */
+.button{min-height:44px;gap:.48rem;font-weight:640}
+.button svg{flex:none;stroke-width:1.9}
+.button.secondary{border-color:#ced9e8;box-shadow:0 1px 2px #142f6008}
+.button.secondary:hover:not(:disabled){background:#f1f6ff;color:#164cae;border-color:#b0c8ed}
+.button.secondary.danger{background:#fff;color:#ad2638;border-color:#efced4;box-shadow:none}
+.button.secondary.danger:hover:not(:disabled){background:#fff3f4;color:#93172b;border-color:#df9eaa}
+.button:disabled{cursor:not-allowed;box-shadow:none;opacity:1;background:#edf1f7;color:#627187;border-color:#dfe6f0}
+.row-actions .button,.pager .button,.device-actions .button{font-size:.875rem;padding:.56rem .85rem}
+.panel>.section-heading>.button{flex-shrink:0}
+.panel h1[tabindex="-1"]:focus{outline:none}
+.panel .lede{font-size:.96rem;max-width:64ch}
+.badge.neutral{background:#edf1f7;color:#445775}
+.badge.good{background:#e3f6ee;color:#116649}
+.badge.pending{background:#fff2d6;color:#885309}
+.badge:is(.good,.pending,.retired)::before{content:"";background:currentColor;width:.42rem;height:.42rem;border-radius:50%;margin-right:.38rem;flex:none}
+.segmented{padding:4px;gap:2px;background:#f0f3f9;border:0;border-radius:12px;width:fit-content;max-width:100%}
+.segmented button{border-radius:9px;padding:.5rem .95rem;font-weight:580}
+.segmented button[aria-pressed=true]{background:white;color:#174fc3;border-color:#d9e3f1;box-shadow:0 1px 3px #1c385014}
+.segmented button:focus-visible{outline-offset:0}
+.dashboard :is(input,select,textarea){border-color:#cbd7e6}
+.dashboard select{cursor:pointer;text-overflow:ellipsis}
+#inspector .row-actions{justify-content:space-between}
+dialog::backdrop{background:#0c1d3966}
+#confirm-preview{background:#f4f7fc;line-height:1.6}
+#builds .muted,.ob-entry p:not(.eyebrow),.device-entry p{font-size:.92rem}
+.ob-entry{gap:.65rem}
+.ob-entry .section-heading:last-child{border-top:1px solid var(--line);padding-top:.85rem;margin-top:.15rem}
+.ob-entry details{margin:0}
+.ob-entry summary,#builds summary,.update-row summary{color:#3a5578;min-height:32px;line-height:2.25}
+details summary::marker{color:var(--primary)}
+.ob-entry details[open]{flex-basis:100%}
+.update-row h3 + p{margin-top:.36rem}
+.update-row details{margin-top:.15rem}
+.update-row .row-actions{align-self:center}
+#builds h3{margin-bottom:.36rem}
+#builds .update-row:first-child,#all-list .update-row:first-child{padding-top:0}
+.device-entry:first-child{padding-top:.25rem}
+.device-actions{gap:.5rem}
+
 details{margin-top:.5rem;font-size:.88rem;color:var(--muted)}
 summary{cursor:pointer;font-weight:600}
 details code{display:block;margin-top:.4rem;user-select:all}
@@ -56,7 +94,7 @@ progress::-webkit-progress-value{background:var(--primary);border-radius:1rem}
 @media(max-width:650px){
  .log-filters,.event{grid-template-columns:minmax(0,1fr)}
  .device-actions,#numbers .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
- .device-actions button{padding-inline:.3rem}
+ .device-actions .button{padding-inline:.3rem}
  .side-nav a{padding-inline:.4rem}
 }
 
@@ -147,8 +185,6 @@ h2{font-size:1.17rem;letter-spacing:-.03em}
 #recent-list .history-meta details{margin:0;font-size:inherit}
 #recent-list .history-meta details[open]{width:100%}
 #recent-list .update-row:first-child{padding-top:0}
-#recent-list .danger{background:white;border-color:var(--line)}
-#recent-list .danger:hover{background:var(--alert-bg)}
 .panel>.card+.card{margin-top:1.25rem}
 @media(max-width:1100px){
  #summary{gap:.6rem}
@@ -176,7 +212,7 @@ h2{font-size:1.17rem;letter-spacing:-.03em}
  .side.expanded #nav{grid-column:1/-1;border-top:1px solid #ffffff22;margin-top:.65rem;padding-top:.65rem}
  .side-label,.side .site-link:not(button),.crumb,.open-arrow{display:none}
  .side-nav{gap:.3rem;padding-bottom:0}
- .side-nav a,#signout{padding:.38rem;min-height:44px;font-size:.8rem;gap:.48rem}
+ .side-nav a,#signout{padding:.38rem;min-height:44px;font-size:.84rem;gap:.48rem;justify-content:flex-start}
  .side.expanded #signout{display:flex;grid-column:1/-1;justify-self:start}
  .work{padding:.95rem .85rem 2rem}
  .work-bar{margin-bottom:1rem;min-height:0;padding-bottom:.85rem}
@@ -190,6 +226,11 @@ h2{font-size:1.17rem;letter-spacing:-.03em}
  #numbers .metric{padding:.8rem .55rem}
  #numbers .metric-label{font-size:.77rem}
  .section-heading.compact{flex-direction:row;flex-wrap:wrap;align-items:center;gap:.5rem}
+ .panel>.section-heading{flex-wrap:wrap}
+ .panel>.section-heading>.button{flex-grow:1}
+ .row-actions .button{min-height:44px}
+ .panel .lede{font-size:.92rem}
+ #summary .metric-label{font-weight:620}
  #summary,#recent-list .history-meta{gap:.6rem}
 }
 @media(max-width:550px){
@@ -214,6 +255,25 @@ h2{font-size:1.17rem;letter-spacing:-.03em}
 #builds .update-row>div:first-child{flex:1 1 16rem;min-width:0;overflow-wrap:anywhere}
 #builds .row-actions,.ob-entry .row-actions{max-width:100%}
 @media(max-width:560px){
-  #builds .row-actions,.ob-entry .row-actions{width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
-  #builds .danger,.ob-entry .danger{grid-column:1/-1}
+  .row-actions{display:grid;width:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+  .row-actions .button{font-size:.84rem;padding:.55rem .32rem;gap:.35rem}
+  .row-actions .button svg{width:1rem;height:1rem}
+  .row-actions>:only-child,#builds .danger{grid-column:1/-1}
+  #filters{width:100%;display:grid;grid-template-columns:1fr 1.4fr 1fr}
+  #filters button{padding-inline:.2rem;font-size:.83rem}
+  .ob-entry .section-heading:last-child{padding-top:.55rem}
+  .ob-entry .row-actions{margin-top:.15rem}
+  #builds .update-row{gap:.5rem}
+  .update-row{gap:.45rem}
+  .update-row .history-meta{font-size:.8rem;gap:.35rem .55rem}
+  .update-row p{font-size:.9rem}
+  #confirm-dialog .form-actions .button{flex:1 1 8rem}
+  #recent-list .history-meta{gap:.35rem .55rem}
+}
+@media(max-width:350px){
+  .row-actions .button svg{display:none}
+  .row-actions .button{font-size:.8rem}
+  #filters button{font-size:.77rem}
+  .side-nav a{font-size:.78rem;gap:.32rem;padding:.3rem}
+  .ob-entry .section-heading:first-child{align-items:flex-start;flex-direction:column}
 }

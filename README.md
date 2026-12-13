@@ -65,8 +65,8 @@ Worker. O painel consulta o D1. O botão Atualizar reconcilia execuções
 pendentes com o GitHub quando necessário. Sem webhook, a prova final ainda
 registra o resultado, mas falhas anteriores ao envio exigem essa consulta.
 
-Em Compilações, dê um nome à OB. O destino é sempre o R2 privado. O nome é
-também o versionName. O código interno avança a partir do maior registro
+Em Compilações, dê um nome opcional à OB. O destino é sempre o R2 privado.
+O nome da OB pode ser diferente do versionName. O código interno avança a partir do maior registro
 conhecido. Confira se o D1 contém a versão mais recente já distribuída antes
 da primeira compilação. O painel não recupera números de bancos externos.
 
@@ -75,12 +75,25 @@ da primeira compilação. O painel não recupera números de bancos externos.
   o registro da compilação e da OB em lote após a conferência das partes.
 - A Action não disponibiliza o APK assinado como artefato. Em uma execução
   de release, o APK de depuração também fica fora dos artefatos.
-- Para uma publicação externa já hospedada, use Nova atualização e informe
-  o link HTTPS. Solicitações externas antigas ainda permitem validar o link.
 
-Use Distribuir para publicar. A criação manual de publicações antigas
-continua disponível. No Android, o protocolo 3 recebe arquivos R2
-e o protocolo 4 aceita também links externos.
+### Liberar uma OB e publicar uma atualização
+
+1. Após a conferência da compilação, a nova OB aparece em **OB das Versões**
+   como **Aguardando liberação**. O administrador pode baixar o APK privado.
+   O Worker recusa a presença com HTTP 423 e a OB fica fora da Distribuição.
+2. Use **Liberar OB** e confirme o código e o SHA-256. O Worker passa a
+   aceitar o cadastro de instalações legítimas, inclusive de um APK recebido
+   por fora do atualizador. O atestado Android, a assinatura e os bloqueios
+   continuam obrigatórios. O arquivo permanece privado no R2.
+3. Em **Distribuição → Nova atualização**, selecione uma OB ativa,
+   escolha a origem e o público e use **Publicar**. Para links externos,
+   informe o HTTPS direto do mesmo APK registrado. O protocolo 3 recebe
+   arquivos R2 e o protocolo 4 aceita também links externos.
+
+Pausar ou excluir uma oferta preserva a autorização da OB. Retomar exige
+uma OB ativa. Versões já cadastradas mantêm o estado anterior, inclusive
+as antigas sem política explícita. Reenviar uma prova de compilação não
+altera o estado. O Worker cria o gatilho e as consultas do D1 na inicialização.
 
 O alcance padrão contempla todas as versões anteriores. As opções restritas
 salvam o hash mais recentemente publicado de cada um dos últimos um ou três

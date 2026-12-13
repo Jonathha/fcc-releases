@@ -101,10 +101,13 @@ export async function dispatch(env, body, fetcher) {
 export async function builds(env,fetcher,sync=false) {
   const db = env.DB;
   const {results:files} = await db.prepare(`SELECT s.code,s.hash,s.ready,b.version_name AS name,b.size,
-    (SELECT o.name FROM ob_policy o WHERE o.code=s.code AND o.hash=s.hash) AS ob,
+    o.name AS ob,coalesce(o.state,'active') AS state,
     EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=s.code AND r.apk_sha256=s.hash AND r.removed_at IS NULL AND r.publish_key GLOB 'hosted:*' AND NOT EXISTS(SELECT 1 FROM ob_policy o WHERE o.code=s.code AND o.hash=s.hash AND o.state<>'active')) AS live
-    FROM staged s JOIN built_apks b ON b.version_code=s.code AND b.sha256=s.hash ORDER BY s.code DESC`).all();
+    FROM staged s JOIN built_apks b ON b.version_code=s.code AND b.sha256=s.hash LEFT JOIN ob_policy o ON o.code=s.code AND o.hash=s.hash ORDER BY s.code DESC`).all();
   const {results:jobs} = await db.prepare("SELECT j.*,e.method,e.status,json_extract(o.metadata,'$.location') location,json_extract(e.detail,'$.ob') ob FROM jobs j LEFT JOIN build_events e USING(code) LEFT JOIN ob_policy o ON o.code=j.code AND e.method='external' AND o.hash=(SELECT sha256 FROM built_apks WHERE version_code=j.code) ORDER BY j.code DESC LIMIT 30").all();
+  const {results:eligible}=await db.prepare(`SELECT b.version_code code,b.version_name name,coalesce(o.name,b.version_name) ob
+    FROM distributable_apks b LEFT JOIN ob_policy o ON o.code=b.version_code AND o.hash=b.sha256
+    WHERE b.signer_sha256=? AND b.version_code>1 ORDER BY b.version_code DESC`).bind(env.APK_CERT_SHA256??"").all();
   const configured = connected(env);
   let error;
   const pending=jobs.filter(j=>!files.some(f=>f.code===j.code)&&(!j.status||["unknown","queued","requested","in_progress","waiting","pending"].includes(j.status)));
@@ -125,7 +128,7 @@ export async function builds(env,fetcher,sync=false) {
       }
     } catch {error="Não foi possível consultar o GitHub App.";}
   }
-  return {files,jobs,connected:configured,error,nextVersionCode:await nextVersionCode(db)};
+  return {files,jobs,eligible,connected:configured,error,nextVersionCode:await nextVersionCode(db)};
 }
 
 const chunkSize = 32*1024*1024;
@@ -262,11 +265,13 @@ export async function changeRelease(db,revision,action,actor) {
   assert(["pause","resume","delete"].includes(action),400,"Ação inválida.");
   const sql=action==="delete" ? "UPDATE releases SET apk_url=NULL,removed_at=COALESCE(removed_at,datetime('now'))" :
     action==="pause" ? "UPDATE releases SET removed_at=datetime('now')" : "UPDATE releases SET removed_at=NULL";
+  const guard=action==="resume" ? ` AND NOT EXISTS(SELECT 1 FROM ob_policy
+    WHERE code=releases.apk_version AND hash=releases.apk_sha256 AND state<>'active')` : "";
   const [updated]=await db.batch([
-    db.prepare(sql+" WHERE revision=? AND apk_url IS NOT NULL RETURNING revision").bind(revision),
-    db.prepare("INSERT INTO release_audit(revision,action,actor) SELECT revision,?,? FROM releases WHERE revision=?").bind(action==="resume"?"publish":"remove",actor,revision)
+    db.prepare(sql+" WHERE revision=? AND apk_url IS NOT NULL"+guard+" RETURNING revision").bind(revision),
+    db.prepare("INSERT INTO release_audit(revision,action,actor) SELECT revision,?,? FROM releases WHERE revision=? AND changes()>0").bind(action==="resume"?"publish":"remove",actor,revision)
   ]);
-  assert(updated.results.length,409,"O link já foi excluído.");
+  assert(updated.results.length,409,row.apk_url?"A OB precisa estar ativa para retomar a distribuição.":"O link já foi excluído.");
   return {ok:true};
 }
 
@@ -297,7 +302,9 @@ export async function registerArtifact(env,apk,raw,url=null,fetcher=fetch){
     AND signer_sha256=excluded.signer_sha256 AND commit_sha=excluded.commit_sha THEN sha256 ELSE NULL END`)
     .bind(code,apk.versionName,apk.url,apk.sha256,apk.size,apk.signer,apk.commit)];
   if(!url)statements.push(db.prepare("INSERT OR IGNORE INTO staged VALUES(?,?,?,unixepoch())").bind(code,apk.sha256,raw.parts.length));
-  statements.push(db.prepare("INSERT OR IGNORE INTO ob_policy(code,hash,name,metadata) VALUES(?,?,?,?)")
+  statements.push(db.prepare(`INSERT INTO ob_policy(code,hash,name,metadata) VALUES(?,?,?,?)
+    ON CONFLICT(code,hash) DO UPDATE SET name=excluded.name,metadata=excluded.metadata
+    WHERE ob_policy.state='pending' AND ob_policy.metadata='{}'`)
     .bind(code,apk.sha256,job?.ob??apk.versionName,JSON.stringify({method,date:raw.builtAt??Math.floor(Date.now()/1000),location:url||"releases/"+apk.sha256+"/"})),
     db.prepare("UPDATE build_events SET status='ready',detail=NULL,updated=unixepoch()*1000 WHERE code=?").bind(code));
   await db.batch(statements);

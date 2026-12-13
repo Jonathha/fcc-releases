@@ -76,8 +76,10 @@ const buildInfo = row => ({
   size: row.size, commit: row.commit_sha,
 });
 
+const inactiveOb = "Escolha uma OB liberada e ativa em OB das Versões.";
+
 export async function approvedBuilds(db, expectedSigner) {
-  const result = await db.prepare(`SELECT b.* FROM built_apks b
+  const result = await db.prepare(`SELECT b.* FROM distributable_apks b
     WHERE b.signer_sha256=? AND b.version_code > 1
       AND b.url=('urn:fcc:build:' || b.version_code || ':' || b.sha256)
       AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.kind='apk' AND r.apk_version=b.version_code)
@@ -106,6 +108,9 @@ export async function publishManualApk(db, raw, actor, expectedSigner, origin, f
   const file = hosted && await db.prepare(`SELECT b.* FROM built_apks b JOIN staged s ON s.code=b.version_code AND s.hash=b.sha256
     WHERE s.code=? AND b.signer_sha256=?`).bind(version,expectedSigner).first();
   assert(!hosted || file,404,"A compilação ainda não terminou.");
+  const built=await db.prepare("SELECT * FROM distributable_apks WHERE version_code=? AND signer_sha256=?")
+    .bind(version,officialSigner(expectedSigner)).first();
+  assert(built,409,inactiveOb);
   const url = hosted ? origin+"/api/v1/apk/"+version+"/"+file.sha256 : apkSource(raw.url, origin);
   const name = hosted ? file.version_name : string(raw.versionName, 1, 50);
   const data = releaseFields({ ...raw, minVersion: 1, maxVersion: Math.max(1, version - 1) });
@@ -117,17 +122,18 @@ export async function publishManualApk(db, raw, actor, expectedSigner, origin, f
   const sources = await audience(db,scope,version);
   const {size,sha256} = hosted ? file : await inspectLink(fetcher,url);
   if(!hosted){
-    const built=await db.prepare("SELECT * FROM built_apks WHERE version_code=?").bind(version).first();
-    if(built)assert(built.sha256===sha256 && built.size===size && built.version_name===name && built.signer_sha256===expectedSigner,409,"Link diferente da compilação assinada.");
+    assert(built.sha256===sha256 && built.size===size && built.version_name===name && built.signer_sha256===expectedSigner,409,"Link diferente da compilação assinada.");
   }
   const insert = db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,apk_version,apk_name,apk_url,apk_sha256,apk_size)
-    VALUES (?,'apk','notice',?,?,1,?,?,?,?,?,?) ON CONFLICT(publish_key) DO NOTHING RETURNING revision`)
-    .bind(key, data.title, data.notes, data.maxVersion, version, name, url, sha256, size);
+    SELECT ?,'apk','notice',?,?,1,?,?,?,?,?,? FROM distributable_apks
+    WHERE version_code=? AND sha256=? AND signer_sha256=?
+    ON CONFLICT(publish_key) DO NOTHING RETURNING revision`)
+    .bind(key, data.title, data.notes, data.maxVersion, version, name, url, sha256, size, version, sha256, expectedSigner);
   const [result] = await db.batch([insert, audit(db, "publish", key, actor),
-    db.prepare("INSERT OR IGNORE INTO audiences(publication,scope,sources) VALUES(?,?,?)")
-      .bind(key,scope,JSON.stringify(sources))]);
+    db.prepare("INSERT OR IGNORE INTO audiences(publication,scope,sources) SELECT publish_key,?,? FROM releases WHERE publish_key=?")
+      .bind(scope,JSON.stringify(sources),key)]);
   const release = result.results[0] ?? await existingPublication(db, key);
-  assert(release, 503, "Não foi possível confirmar a publicação.");
+  assert(release, 409, inactiveOb);
   return { revision: release.revision };
 }
 
@@ -144,7 +150,7 @@ export async function publishDirectApk(db, raw, actor, expectedSigner, origin) {
   // clients never see direct offers they cannot validate.
   const insert = db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha,apk_version,apk_name,apk_url,apk_sha256,apk_size)
     SELECT ?,'apk','notice',?,?,?,?,b.commit_sha,b.version_code,b.version_name,?,b.sha256,b.size
-    FROM built_apks b WHERE b.version_code=? AND b.signer_sha256=? AND b.sha256=?
+    FROM distributable_apks b WHERE b.version_code=? AND b.signer_sha256=? AND b.sha256=?
     AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.kind='apk' AND r.apk_version=b.version_code)
     ON CONFLICT(publish_key) DO NOTHING RETURNING revision`).bind(
     key, data.title, data.notes, data.minVersion, data.maxVersion, url, version, expectedSigner, row.sha256,
@@ -221,17 +227,19 @@ export async function publishApk(db, raw, actor, expectedSigner, bucket, fetcher
 
   assert(!await db.prepare("SELECT 1 FROM r2_removals WHERE code=? AND hash=?").bind(version,row.sha256).first(),
     409, "APK apagado do R2. Gere uma nova versão.");
+  assert(await db.prepare("SELECT 1 FROM distributable_apks WHERE version_code=? AND sha256=?")
+    .bind(version,row.sha256).first(),409,inactiveOb);
   await verifyPublishedApk(row, fetcher);
   await cachePublishedApk(bucket, row, fetcher);
   const statement = db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha,apk_version,apk_name,apk_url,apk_sha256,apk_size)
     SELECT ?,'apk','notice',?,?,?,?,commit_sha,version_code,version_name,url,sha256,size
-    FROM built_apks WHERE version_code=? AND signer_sha256=? AND url=? ON CONFLICT(publish_key) DO NOTHING RETURNING revision`);
+    FROM distributable_apks WHERE version_code=? AND signer_sha256=? AND url=? ON CONFLICT(publish_key) DO NOTHING RETURNING revision`);
   const [first] = await db.batch([
     statement.bind(key, data.title, data.notes, data.minVersion, data.maxVersion, version, expectedSigner, row.url),
     audit(db, "publish", key, actor),
   ]);
   const release = first.results[0] ?? await existingPublication(db, key);
-  assert(release, 503, "Não foi possível confirmar a publicação.");
+  assert(release, 409, inactiveOb);
   return { revision: release.revision };
 }
 

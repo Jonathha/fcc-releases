@@ -1,4 +1,4 @@
-import {operations,removeOb,workflow} from "./operations.mjs";
+import {operations,releaseOb,removeOb,workflow} from "./operations.mjs";
 import {privateTransfer,transfer} from "./transfers.mjs";
 import {siteUpdateStatus,requestSiteUpdate} from "./site-update.mjs";
 import {setup,dispatch,builds,removeR2,receivePart,registerArtifact,attachLink,stagedFile,changeRelease} from "./distribution.mjs";
@@ -49,7 +49,7 @@ export function makeHandler(fetcher=fetch) {
       const u=new URL(req.url), p=u.pathname, m=req.method;
       // Reject all encodings on privileged paths, including encoded separators.
       if(/^\/(api|admin)/.test(p)&&!/^\/[a-z0-9./_-]*$/.test(p))throw missing();
-      if(p.startsWith("/api/admin/") || p.startsWith("/api/v1/") || p.startsWith("/api/internal/apk/"))await setup(env.DB);
+      if(p.startsWith("/api/admin/") || p.startsWith("/api/v1/") || p==="/api/internal/apk" || p.startsWith("/api/internal/apk/"))await setup(env.DB);
       if(p==="/api/internal/apk/workflow" && m==="POST")return json(await workflow(req,env));
       const localAuth=passwordMode(env);
       if(p==="/api/auth/login" || p==="/api/auth/logout"){
@@ -93,6 +93,7 @@ export function makeHandler(fetcher=fetch) {
             sameOrigin(req);
             const body=await boundedBody(req,3000);
             assert(body && typeof body==="object",400,"Dados inválidos.");
+            if(op==="obs" && body.action==="release")return json(await releaseOb(env.DB,body,env.APK_CERT_SHA256));
             return json(op==="link"?await attachLink(env,body,u.origin,fetcher):await operations(env.DB,op,u.searchParams,body));
           }
           if(m!=="GET" || ["link","ban"].includes(op))throw method();
@@ -235,6 +236,11 @@ export function makeHandler(fetcher=fetch) {
       if(adminPath(p))headers.set("Cache-Control","no-store");
       return new Response(result.body,{status:result.status,statusText:result.statusText,headers});
     }catch(e){
+      if(new URL(req.url).pathname==="/api/v1/presence" && (!(e instanceof HttpError) || e.status>=500 || e.status===403)){
+        const code=e instanceof HttpError && ["P_APK","P_ATTEST","P_SIG"].includes(e.message)?e.message:"P_SERVER";
+        console.warn(code);
+        return json({error:code},code==="P_SERVER"?503:403);
+      }
       if(e instanceof HttpError)return json({error:e.message},e.status,e.status===429?{"Retry-After":String(e.retryAfter??60)}:{});
       // No provider responses, credentials, SQL, or request details in errors/logs.
       return json({error:"Serviço temporariamente indisponível."},503);

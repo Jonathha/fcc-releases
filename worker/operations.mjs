@@ -1,4 +1,4 @@
-import {assert,enc,int,safeHash,boundedBytes} from "./policy.mjs";
+import {HttpError,assert,enc,int,safeHash,boundedBytes} from "./policy.mjs";
 
 // Only publications served by this Worker. A manual URL can point to the same bytes.
 export const storedRelease = alias => `(${alias}.publish_key GLOB 'hosted:*' OR
@@ -17,7 +17,23 @@ export const schema=[
     AND ${storedRelease("NEW")} BEGIN SELECT RAISE(ABORT,'removed artifact'); END`,
   "CREATE TABLE IF NOT EXISTS build_events(code INTEGER PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, updated INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS ob_policy(code INTEGER, hash TEXT, name TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active', metadata TEXT NOT NULL, PRIMARY KEY(code,hash))",
+  // Apply to new identities only. Replayed proofs and legacy installations keep their policy.
+  `CREATE TRIGGER IF NOT EXISTS new_ob_pending AFTER INSERT ON built_apks
+    WHEN NOT EXISTS(SELECT 1 FROM ob_policy WHERE code=NEW.version_code AND hash=NEW.sha256)
+      AND NOT EXISTS(SELECT 1 FROM releases WHERE apk_version=NEW.version_code AND apk_sha256=NEW.sha256)
+      AND NOT EXISTS(SELECT 1 FROM release_identities WHERE code=NEW.version_code AND hash=NEW.sha256)
+    BEGIN
+      INSERT INTO ob_policy(code,hash,name,state,metadata)
+      VALUES(NEW.version_code,NEW.sha256,NEW.version_name,'pending','{}');
+    END`,
+  `CREATE VIEW IF NOT EXISTS distributable_apks AS
+    SELECT b.* FROM built_apks b LEFT JOIN ob_policy o ON o.code=b.version_code AND o.hash=b.sha256
+    WHERE coalesce(o.state,'active')='active'`,
   "CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, banned INTEGER DEFAULT 0, hits INTEGER DEFAULT 0, info TEXT DEFAULT '{}')",
+  // A legacy heartbeat also advances signed, invalidating the previous exit.
+  `CREATE VIEW IF NOT EXISTS device_presence AS
+    SELECT d.*,CASE WHEN json_extract(p.info,'$.offlineAt')=d.signed THEN 0 ELSE d.seen END AS live_seen
+    FROM devices d LEFT JOIN profiles p USING(id)`,
   "CREATE TABLE IF NOT EXISTS activity(day TEXT,id TEXT,hits INTEGER,PRIMARY KEY(day,id))",
   "CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT, at INTEGER, level TEXT, data TEXT)",
   "CREATE UNIQUE INDEX IF NOT EXISTS log_uid ON events(id,json_extract(data,'$.uid')) WHERE json_extract(data,'$.uid') IS NOT NULL",
@@ -80,7 +96,7 @@ const catalog=`WITH artifacts AS (
  UNION ALL SELECT i.code,i.hash,'APK '||i.code,NULL,NULL FROM release_identities i
  WHERE NOT EXISTS(SELECT 1 FROM built_apks b WHERE b.version_code=i.code AND b.sha256=i.hash)
  AND NOT EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=i.code AND r.apk_sha256=i.hash)
-), usage AS (SELECT code,hash,count(*) total,sum(seen>=?) active FROM devices GROUP BY code,hash)
+), usage AS (SELECT code,hash,count(*) total,sum(live_seen>=?) active FROM device_presence GROUP BY code,hash)
 SELECT a.*,CASE WHEN d.finished IS NOT NULL THEN 'deleted' WHEN d.code IS NOT NULL THEN 'deleting'
  WHEN s.code IS NOT NULL OR EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=a.code AND r.apk_sha256=a.hash
  AND r.removed_at IS NULL AND ${storedRelease("r")}) THEN 'stored' END storage,
@@ -108,6 +124,17 @@ export async function removeOb(db,body){
   return {deleted:true};
 }
 
+export async function releaseOb(db,body,signer){
+  const code=int(body.code,1),hash=safeHash(body.hash);
+  const row=await db.prepare(`UPDATE ob_policy SET state='active'
+    WHERE code=? AND hash=? AND state='pending' AND json_extract(metadata,'$.removedAt') IS NULL
+      AND EXISTS(SELECT 1 FROM built_apks b WHERE b.version_code=ob_policy.code
+        AND b.sha256=ob_policy.hash AND b.signer_sha256=?)
+    RETURNING code`).bind(code,hash,signer??"").first();
+  assert(row,409,"A OB não está aguardando liberação ou não corresponde ao certificado oficial. Atualize a lista.");
+  return {ok:true};
+}
+
 export async function operations(db,page,q,body){
   const now=Date.now();
   if(page==="obs"){
@@ -116,9 +143,13 @@ export async function operations(db,page,q,body){
       assert(["active","retired","suspended","blocked"].includes(body.state),400,"Estado inválido.");
       const row=await db.prepare(`INSERT INTO ob_policy(code,hash,name,state,metadata)
         SELECT code,hash,ob,?,'{}' FROM (${catalog}) WHERE code=? AND hash=?
-        ON CONFLICT(code,hash) DO UPDATE SET state=excluded.state RETURNING code`)
+        ON CONFLICT(code,hash) DO UPDATE SET state=excluded.state WHERE ob_policy.state<>'pending' RETURNING code`)
         .bind(body.state,now-150000,code,hash).first();
-      assert(row,404,"OB não encontrada.");
+      if(!row){
+        const current=await db.prepare("SELECT state FROM ob_policy WHERE code=? AND hash=?").bind(code,hash).first();
+        assert(current?.state!=="pending",409,"Use Liberar OB antes de alterar o estado.");
+        throw new HttpError(404,"OB não encontrada.");
+      }
       return {ok:true};
     }
     return (await db.prepare(catalog).bind(now-150000).all()).results;

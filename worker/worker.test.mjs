@@ -49,7 +49,7 @@ async function accessToken(){
   return data+"."+base64url(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",accessKey.privateKey,enc.encode(data)));
 }
 
-function fixture(){
+function fixture(android){
   const objects=new Map();
   const APK_STORE={
     head:async key=>objects.get(key)?{size:objects.get(key).bytes.length,customMetadata:objects.get(key).customMetadata}:null,
@@ -67,6 +67,7 @@ function fixture(){
   const calls=[];
   const fetcher=async(url,init={})=>{
     calls.push(String(url));
+    if(android && String(url).startsWith("https://android.googleapis.com/attestation/"))return android(url);
     if(String(url)===TEAM+"/cdn-cgi/access/certs")return Response.json({keys:[accessJwk]});
     if(String(url)==="https://api.github.com/repos/Jonathha/fcc-releases/releases/tags/v133"){
       assert.equal(init.redirect,"error");
@@ -91,6 +92,11 @@ function fixture(){
   return {request,env,calls,objects};
 }
 
+async function releaseOb(request,code=NEXT_VERSION,hash=APK_HASH){
+  const result=await request("/api/admin/obs",post({action:"release",code,hash}));
+  assert.equal(result.status,200);
+}
+
 async function manifest(response){
   assert.equal(response.status,200);
   const envelope=await response.json();
@@ -112,6 +118,8 @@ test("the site downloads a registered APK, stores it privately and serves a sign
   const {request,env,objects}=fixture();
   const build={versionCode:NEXT_VERSION,versionName:"1.1",url:APK_URL,sha256:APK_HASH,size:APK.length,signerSha256:SIGNER,commit:COMMIT};
   assert.equal((await request("/api/internal/apk",{method:"POST",body:build,headers:{Authorization:"Bearer "+TOKEN}})).status,201);
+  assert.equal((await request("/api/admin/releases",post({kind:"apk",url:APK_URL,title:"Nova versão",minVersion:120}))).status,409);
+  await releaseOb(request);
   const preview=await request("/api/admin/apk/preview",{auth:true,method:"POST",body:{url:APK_URL}});
   assert.deepEqual(await preview.json(),{versionCode:NEXT_VERSION,versionName:"1.1",sha256:APK_HASH,size:APK.length,commit:COMMIT});
   const published=await request("/api/admin/releases",{auth:true,method:"POST",body:{kind:"apk",url:APK_URL,title:"Nova versão",notes:"Correções",minVersion:120}});
@@ -137,6 +145,7 @@ test("legacy APK clients retain a GitHub bootstrap offer and receive a signed co
   const {request}=fixture();
   const build={versionCode:NEXT_VERSION,versionName:"1.1",url:APK_URL,sha256:APK_HASH,size:APK.length,signerSha256:SIGNER,commit:COMMIT};
   await request("/api/internal/apk",{method:"POST",body:build,headers:{Authorization:"Bearer "+TOKEN}});
+  await releaseOb(request);
   await request("/api/admin/releases",{auth:true,method:"POST",body:{kind:"apk",url:APK_URL,title:"Nova versão",minVersion:120}});
   const old=await manifest(await request(`/api/v1/update?versionCode=${VERSION}&protocol=2&revision=8`));
   assert.equal(old.schema,2);
@@ -153,6 +162,7 @@ test("retraction stops new offers and deletes the private APK object",async()=>{
   const {request,objects}=fixture();
   const build={versionCode:NEXT_VERSION,versionName:"1.1",url:APK_URL,sha256:APK_HASH,size:APK.length,signerSha256:SIGNER,commit:COMMIT};
   await request("/api/internal/apk",{method:"POST",body:build,headers:{Authorization:"Bearer "+TOKEN}});
+  await releaseOb(request);
   const result=await request("/api/admin/releases",{auth:true,method:"POST",body:{kind:"apk",url:APK_URL,title:"Nova versão",minVersion:120}});
   const revision=(await result.json()).revision;
   assert.equal(objects.size,1);
@@ -173,6 +183,10 @@ test("direct APK offers do not fetch the source or use R2 and preserve legacy cl
   assert.equal((await request("/api/internal/apk/proof",{method:"POST",body:signed})).status,201);
   assert.equal((await request("/api/internal/apk/proof",{method:"POST",body:signed})).status,201);
   assert.equal((await request("/api/admin/apk/builds")).status,401);
+  assert.deepEqual((await (await request("/api/admin/apk/builds",{auth:true})).json()).builds,[]);
+  assert.equal((await request("/api/admin/releases",post({kind:"apk",title:"APK",delivery:"direct",url:source,
+    versionCode:NEXT_VERSION,minVersion:1,sha256:APK_HASH}))).status,409);
+  await releaseOb(request);
   const builds=await (await request("/api/admin/apk/builds",{auth:true})).json();
   assert.equal(builds.builds[0].versionCode,NEXT_VERSION);
   const input={delivery:"direct",url:source,versionCode:NEXT_VERSION};
@@ -285,6 +299,21 @@ test("signed parts, atomic registration, OB controls, range continuation and IP 
   const obs=await (await request("/api/admin/obs",{auth:true})).json();
   assert.equal(obs[0].ob,"OB55");
   assert.equal(obs[0].method,"r2");
+  assert.equal(obs[0].state,"pending");
+  const list=async()=>await (await request("/api/admin/builds",{auth:true})).json();
+  assert.deepEqual((await list()).eligible,[]);
+  const release={action:"release",code:133,hash:APK_HASH};
+  assert.equal((await request("/api/admin/obs",{...post(release),auth:false})).status,401);
+  assert.equal((await request("/api/admin/obs",{...post(release),origin:"https://other.test"})).status,403);
+  assert.equal((await request("/api/admin/obs",post({...release,hash:"0".repeat(64)}))).status,409);
+  for(const state of ["active","retired","suspended","blocked"]){
+    assert.equal((await request("/api/admin/obs",post({code:133,hash:APK_HASH,state}))).status,409);
+  }
+  await releaseOb(request);
+  assert.equal((await request(path,post(data))).status,201);
+  assert.equal((await list()).eligible[0].code,133);
+  assert.equal((await request("/api/v1/apk/133/"+APK_HASH)).status,404);
+  assert.equal((await manifest(await request("/api/v1/update?versionCode=132&protocol=4"))).apk,null);
   assert.equal((await request("/api/admin/releases",post({kind:"apk",delivery:"hosted",versionCode:133,title:"Atualizar"}))).status,201);
   const legacy=await manifest(await request("/api/v1/update?versionCode=132&protocol=3"));
   assert.equal(legacy.apk.sha256,APK_HASH);
@@ -339,6 +368,7 @@ test("deleting one OB hides only that record and keeps its APK, publication and 
   await env.APK_STORE.put(key,APK,{});
   const other="f".repeat(64);
   await env.DB.prepare("INSERT INTO release_identities VALUES(?,?,?)").bind(133,other,1).all();
+  await releaseOb(request);
   assert.equal((await request("/api/admin/releases",post({kind:"apk",delivery:"hosted",versionCode:133,title:"Atualizar"}))).status,201);
   assert.equal((await request(route,post({...body,state:"blocked"}))).status,200);
   assert.equal((await request(route,{...del,auth:false})).status,401);
@@ -451,6 +481,7 @@ test("external link is bound to signed bytes before registration and publication
   await assert.rejects(attachLink(env,link,SITE,async()=>new Response(Uint8Array.of(80,75,3,4,1,2,5))),{status:409});
   assert.equal(await env.DB.prepare("SELECT * FROM built_apks").first(),null);
   await attachLink(env,link,SITE,async()=>new Response(bytes));
+  await releaseOb(request,133,sha256);
   const {publishManualApk}=await import("./store.mjs");
   await publishManualApk(env.DB,{versionCode:133,versionName:"OB55",title:"OB55",url:link.url},EMAIL,SIGNER,SITE,async()=>new Response(bytes));
   const update=await manifest(await request("/api/v1/update?versionCode=132&protocol=4"));
@@ -622,6 +653,7 @@ test("R2 deletion requires admin, same origin, exact build and withdraws only st
   const key="releases/"+APK_HASH+"/0";
   objects.set(key,{bytes:APK});
   objects.set("unrelated",{bytes:APK});
+  await releaseOb(request);
   const offer={kind:"apk",delivery:"hosted",versionCode:133,title:"Atualizar"};
   const {revision}=await (await request("/api/admin/releases",post(offer))).json();
   assert.ok(revision);
@@ -672,9 +704,198 @@ test("legacy single-object R2 deletion disables its public download",async()=>{
   const {request,objects}=fixture();
   const build={...artifact,url:APK_URL};
   await request("/api/internal/apk",{method:"POST",body:build,headers:{Authorization:"Bearer "+TOKEN}});
+  await releaseOb(request);
   assert.equal((await request("/api/admin/releases",post({kind:"apk",url:APK_URL,title:"Nova versão",minVersion:120}))).status,201);
   assert.equal(objects.size,1);
   assert.equal((await request("/api/admin/r2/delete",post({code:133,hash:APK_HASH}))).status,200);
   assert.equal(objects.size,0);
   assert.equal((await request("/api/v1/apk/133/"+APK_HASH)).status,404);
+});
+
+// Synthetic Android extension, real X.509 chain and ECDSA signatures. No device or Google calls.
+async function syntheticChain(t,identity){
+  const {execFileSync}=await import("node:child_process");
+  const {mkdtempSync,writeFileSync,rmSync}=await import("node:fs");
+  const {tmpdir}=await import("node:os");
+  const cwd=mkdtempSync(tmpdir()+"/fcc-test-");
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const openssl=(...args)=>execFileSync("openssl",args,{cwd,stdio:"pipe"});
+  const hex=n=>n.toString(16).padStart(2,"0");
+  const der=(tag,data)=>{
+    const n=data.length/2;
+    assert(n<256);
+    return tag+(n>=128?"81":"")+hex(n)+data;
+  };
+  const seq=value=>der("30",value),oct=value=>der("04",value);
+  const pkg=seq(oct(Buffer.from("com.aistudio.freeclaudecode.qx7mwp").toString("hex"))+"020106");
+  const app=seq(der("31",pkg)+der("31",oct(SIGNER)));
+  const boot=seq(oct("00".repeat(32))+"0101ff0a0100"+oct("00".repeat(32)));
+  const challenge=await digest(enc.encode("fcc-device-v1:"+identity));
+  const desc=seq("0201030a01010201040a0101"+oct(challenge)+"0400"+
+    seq(der("bf8545",oct(app)))+seq(der("bf8540",boot)));
+  writeFileSync(cwd+"/ext","basicConstraints=CA:FALSE\n1.3.6.1.4.1.11129.2.1.17=DER:"+desc+"\n");
+  const key=["-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1","-nodes"];
+  openssl("req","-x509",...key,"-subj","/CN=LocalRoot","-addext","basicConstraints=critical,CA:TRUE","-keyout","ca.key","-out","ca.pem");
+  openssl("req","-new",...key,"-subj","/CN=Phone","-keyout","leaf.key","-out","leaf.csr");
+  openssl("x509","-req","-in","leaf.csr","-CA","ca.pem","-CAkey","ca.key","-set_serial","2","-extfile","ext","-out","leaf.pem");
+  return {root:readFileSync(cwd+"/ca.pem","utf8"),key:readFileSync(cwd+"/leaf.key"),
+    chain:["leaf","ca"].map(name=>openssl("x509","-in",name+".pem","-outform","DER").toString("base64"))};
+}
+
+async function privateSix({env,request}){
+  await request("/api/admin/builds",{auth:true});
+  await env.DB.prepare("INSERT INTO built_apks(version_code,version_name,url,sha256,size,signer_sha256,commit_sha) VALUES(?,?,?,?,?,?,?)")
+    .bind(6,"OB6","urn:fcc:build:6:"+APK_HASH,APK_HASH,APK.length,SIGNER,COMMIT).all();
+  await env.DB.prepare("INSERT INTO staged VALUES(6,?,1,unixepoch())").bind(APK_HASH).all();
+  await env.APK_STORE.put("releases/"+APK_HASH+"/0",APK,{});
+}
+
+test("first attestation, signed exit, reorder, legacy heartbeat and expiry",async t=>{
+  const {sign}=await import("node:crypto");
+  const id="b".repeat(64), identity=[id,6,APK_HASH].join(":");
+  const {root,key,chain}=await syntheticChain(t,identity);
+  let unavailable=true;
+  const f=fixture(url=>{
+    if(unavailable)throw Error("local outage");
+    return Response.json(url.endsWith("/root")?[root]:{entries:{}});
+  });
+  const {request,env}=f;
+  await privateSix(f);
+  const list=async(online=0)=>(await request("/api/admin/devices?online="+online,{auth:true})).json();
+  const now=Date.now();
+  async function send(n,online,extra={}){
+    const time=now+n, report=JSON.stringify({model:"Test",android:34,events:[],online});
+    const message="fcc-presence-v2:"+identity+":"+time+":"+await digest(enc.encode(report));
+    const signature=sign("sha256",Buffer.from(message),key).toString("base64");
+    return request("/api/v1/presence",{method:"POST",body:{id,code:6,hash:APK_HASH,time,report,signature,...extra}});
+  }
+  assert.equal((await send(0,true,{chain})).status,423);
+  assert.equal((await list()).total,0);
+  await releaseOb(request,6);
+  assert.equal((await send(0,true)).status,428);
+  for(const [extra,code] of [[{chain,hash:"d".repeat(64)},"P_APK"],[{chain:["bad","bad"]},"P_ATTEST"],[{chain},"P_SERVER"]]){
+    const r=await send(1,true,extra);
+    assert.equal(r.status,code==="P_SERVER"?503:403);
+    assert.deepEqual(await r.json(),{error:code});
+  }
+  unavailable=false;
+  const invalid=await send(2,true,{chain,signature:"AA=="});
+  assert.equal(invalid.status,403);
+  assert.deepEqual(await invalid.json(),{error:"P_SIG"});
+  assert.equal((await list()).total,0);
+  assert.equal((await send(3,true,{chain})).status,200);
+  assert.equal((await list(1)).count,1);
+  assert.equal((await send(4,false)).status,200);
+  assert.equal((await list(1)).count,0);
+  const offline=await list();
+  assert.equal(offline.devices.length,1);
+  assert.equal(offline.devices[0].online,0);
+  assert.equal(offline.versions[0].online,0);
+  assert.equal((await send(6,true)).status,200);
+  assert.equal((await send(5,false)).status,409);
+  assert.equal((await send(6,true)).status,409);
+  assert.equal((await list()).online,1);
+  assert.equal((await send(7,false)).status,200);
+  assert.equal((await send(8,undefined)).status,200);
+  assert.equal((await list()).online,1);
+  await env.DB.prepare("UPDATE devices SET seen=seen-151000").all();
+  assert.equal((await list()).online,0);
+  assert.equal((await list()).count,1);
+  assert.equal((await send(9,true)).status,200);
+  assert.equal((await send(10,false)).status,200);
+  const time=now+11;
+  const signature=sign("sha256",Buffer.from("fcc-presence-v1:"+identity+":"+time),key).toString("base64");
+  const legacy=await request("/api/v1/presence",{method:"POST",body:{id,code:6,hash:APK_HASH,time,signature}});
+  assert.equal(legacy.status,200);
+  assert.equal((await list()).online,1);
+  assert.equal((await list()).total,1);
+});
+
+test("private 6, public 5 to 6 without presence, withdrawal and restricted audience",async()=>{
+  const f=fixture(),{request,env}=f;
+  await privateSix(f);
+  const offer=async code=>(await manifest(await request("/api/v1/update?protocol=4&versionCode="+code))).apk;
+  const download=()=>request("/api/v1/apk/6/"+APK_HASH);
+  const publish=scope=>request("/api/admin/releases",post({kind:"apk",delivery:"hosted",versionCode:6,title:"OB6",scope}));
+  assert.equal(await offer(5),null);
+  assert.equal((await download()).status,404);
+  assert.equal((await publish(0)).status,409);
+  await releaseOb(request,6);
+  assert.equal(await offer(5),null);
+  assert.equal((await download()).status,404);
+  const r=await publish(0);
+  assert.equal(r.status,201);
+  const {revision}=await r.json();
+  const apk=await offer(5);
+  assert.equal(apk.versionCode,6);
+  assert.equal(apk.signerSha256,SIGNER);
+  assert.equal(await digest(new Uint8Array(await (await download()).arrayBuffer())),apk.sha256);
+  assert.equal(await offer(6),null);
+  assert.equal((await request("/api/admin/releases/"+revision,{auth:true,method:"DELETE"})).status,200);
+  assert.equal(await offer(5),null);
+  assert.equal((await download()).status,404);
+  await env.DB.prepare("INSERT INTO release_identities VALUES(4,?,1)").bind("a".repeat(64)).all();
+  assert.equal((await publish(1)).status,201);
+  assert.equal(await offer(5),null);
+  assert.equal(await offer(4),null);
+  assert.equal((await download()).status,404);
+  const {generateKeyPairSync,sign}=await import("node:crypto");
+  const keys=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+  const id="f".repeat(64),hash="a".repeat(64),now=Date.now();
+  await env.DB.prepare("INSERT INTO devices VALUES(?,?,?,?,?,?,?)").bind(id,4,hash,
+    keys.publicKey.export({type:"spki",format:"pem"}),now,now,now+60000).all();
+  const headers={"X-FCC-Version":"4","X-FCC-ID":id,"X-FCC-Time":String(now),
+    "X-FCC-Signature":sign("sha256",Buffer.from("fcc-update-v1:"+[id,4,hash,now].join(":")),keys.privateKey).toString("base64")};
+  const scoped=await manifest(await request("/api/v1/update?protocol=4&versionCode=4",{headers}));
+  assert.equal(scoped.apk.versionCode,6);
+  assert.equal((await request("/api/v1/apk/6/"+APK_HASH,{headers})).status,200);
+});
+
+test("upgrading keeps preexisting builds active without rewriting their policies",async()=>{
+  const {env,request}=fixture();
+  // Seed the old schema before the first request initializes the new trigger.
+  await env.DB.prepare("INSERT INTO built_apks VALUES(6,'OB6','urn:legacy',?,?,?,?)")
+    .bind(APK_HASH,APK.length,SIGNER,COMMIT).all();
+  const list=async()=>await (await request("/api/admin/obs",{auth:true})).json();
+  assert.equal((await list())[0].state,"active");
+  assert.equal((await request("/api/admin/builds",{auth:true}).then(r=>r.json())).eligible[0].code,6);
+  const body={code:6,hash:APK_HASH};
+  assert.equal((await request("/api/admin/obs",post({...body,state:"blocked"}))).status,200);
+  assert.equal((await request("/api/admin/obs",post({...body,action:"release"}))).status,409);
+  assert.equal((await list())[0].state,"blocked");
+});
+
+test("pending and suspended OB cannot be published, resumed or activated by replay",async()=>{
+  const f=fixture(),{request,env}=f;
+  await privateSix(f);
+  const body={code:6,hash:APK_HASH};
+  const manage=state=>request("/api/admin/obs",post({...body,state}));
+  const offer={kind:"apk",versionCode:6,title:"OB6",delivery:"hosted"};
+  const publish=extra=>request("/api/admin/releases",post({...offer,...extra}));
+  const external={delivery:"manual",versionName:"OB6",url:"https://cdn.example.org/app.apk"};
+  assert.equal((await publish(external)).status,409);
+  assert.equal((await publish({...external,versionCode:7})).status,409);
+  assert.equal((await request("/api/admin/download/6/"+APK_HASH,{auth:true})).status,200);
+  assert.equal((await request("/api/admin/download/6/"+APK_HASH)).status,401);
+  env.APK_CERT_SHA256="d".repeat(64);
+  assert.equal((await request("/api/admin/obs",post({...body,action:"release"}))).status,409);
+  env.APK_CERT_SHA256=SIGNER;
+  await releaseOb(request,6);
+  const {revision}=await (await publish()).json();
+  const change=op=>request("/api/admin/releases/"+revision+"/"+op,post({}));
+  assert.equal((await change("pause")).status,200);
+  assert.equal((await manage("suspended")).status,200);
+  assert.equal((await change("resume")).status,409);
+  assert.equal((await publish()).status,409);
+  assert.equal((await request("/api/admin/obs",post({...body,action:"release"}))).status,409);
+  const audits=async()=>await env.DB.prepare("SELECT count(*) n FROM release_audit WHERE action='publish'").first();
+  assert.equal((await audits()).n,1);
+  assert.equal((await manage("active")).status,200);
+  assert.equal((await request("/api/v1/apk/6/"+APK_HASH)).status,404);
+  assert.equal((await change("resume")).status,200);
+  assert.equal((await audits()).n,2);
+  assert.equal((await request("/api/v1/apk/6/"+APK_HASH)).status,200);
+  assert.equal((await change("delete")).status,200);
+  assert.equal((await env.DB.prepare("SELECT state FROM ob_policy WHERE code=6").first()).state,"active");
+  assert.equal((await request("/api/v1/apk/6/"+APK_HASH)).status,404);
 });
