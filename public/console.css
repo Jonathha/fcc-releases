@@ -208,3 +208,11 @@ h2{font-size:1.17rem;letter-spacing:-.03em}
  #numbers .metrics{grid-template-columns:1fr}
  #numbers .metric{flex-direction:row;align-items:center;min-height:0}
 }
+#confirm-preview{overflow-wrap:anywhere}
+#builds .update-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem}
+#builds .update-row>div:first-child{flex:1 1 16rem;min-width:0;overflow-wrap:anywhere}
+#builds .row-actions,.ob-entry .row-actions{max-width:100%}
+@media(max-width:560px){
+  #builds .row-actions,.ob-entry .row-actions{width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
+  #builds .danger,.ob-entry .danger{grid-column:1/-1}
+}

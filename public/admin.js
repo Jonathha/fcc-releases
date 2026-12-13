@@ -437,7 +437,7 @@ async function change(row, operation) {
   const del = operation === 'delete';
   const title = del ? 'Excluir link' : operation === 'pause' ? 'Pausar distribuição' : 'Retomar distribuição';
   if (!await confirmPublish({ title: title + '?', action: title, preview: row.title,
-    message: del ? 'O link sai do catálogo em definitivo. O histórico, o hash e a compilação no GitHub permanecem.' :
+    message: del ? 'O link sai do catálogo em definitivo. O histórico, o hash e o arquivo no R2 permanecem.' :
       operation === 'pause' ? 'A oferta deixa de aparecer nas próximas consultas.' : 'A oferta volta para o público selecionado.' })) return;
   await api('/api/admin/releases/' + row.revision + '/' + operation, jsonPost({}));
   await loadReleases();
@@ -450,6 +450,32 @@ function syncSource() {
   $('#external').querySelectorAll('input').forEach(input => { input.disabled = hosted; });
 }
 source.addEventListener('change', syncSource);
+
+const deletingFiles = new Set();
+function removeButton(file) {
+  const retry = file.storage === 'deleting';
+  const label = retry ? 'Concluir exclusão' : 'Apagar do R2';
+  return action(label, async () => {
+    if (deletingFiles.has(file.hash)) return;
+    const ok = await confirmPublish({
+      title: retry ? 'Concluir exclusão do APK?' : 'Apagar APK do R2?',
+      message: 'Esta ação é permanente. Os downloads pelo R2 serão interrompidos, inclusive em publicações pausadas. A OB, os dados de integridade e os links externos serão mantidos.',
+      preview: (file.ob || file.name) + ' · código ' + file.code + ' · SHA-256 ' + file.hash,
+      action: label, destructive: true
+    });
+    if (!ok) return;
+    deletingFiles.add(file.hash);
+    feedback('Removendo o APK e verificando o R2…');
+    try {
+      const result = await api('/api/admin/r2/delete', jsonPost({code:file.code,hash:file.hash}));
+      if (!result.deleted) throw new Error('Exclusão não confirmada. Consulte OB das Versões.');
+      feedback('APK ' + file.code + ' apagado do R2. A OB foi preservada.');
+    } finally {
+      deletingFiles.delete(file.hash);
+      await Promise.all([loadBuilds(), loadReleases(), ...($('#obs').hidden ? [] : [loadObs()])]);
+    }
+  }, true);
+}
 
 function buildRow(file) {
   const row = el('article', '', 'update-row');
@@ -465,7 +491,7 @@ function buildRow(file) {
     source.value = String(file.code);
     syncSource();
     location.hash = 'nova';
-  }));
+  }), removeButton(file));
   row.append(info, actions);
   return row;
 }
@@ -489,7 +515,7 @@ async function loadBuilds(sync=false) {
     source.replaceChildren(new Option('Link externo', ''), ...options);
     if (data.files.some(f => String(f.code) === selected)) source.value = selected;
     syncSource();
-    const labels = { unknown:'Envio sem confirmação', ready:'Link validado', link:'Aguardando link', missing:'Execução concluída sem registro do APK', requested:'Solicitada', queued: 'Na fila', waiting: 'Aguardando aprovação', pending: 'Pendente', in_progress: 'Compilando',
+    const labels = { unknown:'Envio sem confirmação', deleted:'APK apagado do R2', deleting:'Exclusão pendente no R2', ready:'Link validado', link:'Aguardando link', missing:'Execução concluída sem registro do APK', requested:'Solicitada', queued: 'Na fila', waiting: 'Aguardando aprovação', pending: 'Pendente', in_progress: 'Compilando',
       cancelled: 'Cancelada', success: 'Concluída', failure: 'Falhou', timed_out: 'Tempo esgotado', skipped: 'Ignorada' };
     const rows = data.jobs.filter(j => !data.files.some(f => f.code === j.code)).map(job => {
       const line = el('article', '', 'update-row');
@@ -525,7 +551,7 @@ $('#build-form').addEventListener('submit', async event => {
   $('#generate').disabled = true;
   $('#build-status').textContent = 'Solicitando compilação…';
   try {
-    const result = await api('/api/admin/builds', jsonPost({ob:data.get('ob').trim(),method:data.get('method')}));
+    const result = await api('/api/admin/builds', jsonPost({ob:data.get('ob').trim(),method:'r2'}));
     $('#build-status').textContent = 'Compilação solicitada' + (result.run ? ' · execução ' + result.run : '') + '. O APK ficará privado.';
     event.target.reset();
   } catch (error) {
@@ -794,14 +820,17 @@ async function loadObs(){
       const head=el('div','','section-heading compact'),title=el('div');
       title.append(el('p','ANDROID · '+ob.code,'eyebrow'),el('h2',ob.ob));
       head.append(title,el('span',states[ob.state],'badge '+(ob.state==='active'?'good':'neutral')));
-      const distribution=(ob.method==='r2'?'Cloudflare R2':ob.method==='external'?'Link externo':'Registro histórico')+' · '+(ob.live && ob.state==='active'?'Disponível':'Fora do catálogo');
+      const distribution=(ob.storage==='deleted'?'APK apagado do R2':ob.storage==='deleting'?'Exclusão pendente no R2':ob.method==='r2'?'Cloudflare R2':ob.method==='external'?'Link externo':'Registro histórico')+' · '+(ob.live && ob.state==='active'?'Disponível':'Fora do catálogo');
       const info=hashes(ob.hash);
       info.querySelector('summary').textContent='Integridade e versão';
       info.append(el('p','Certificado'),el('code',ob.cert||'Sem prova de compilação registrada'),
         el('p','Versão '+ob.name+(ob.size?' · '+(ob.size/1048576).toFixed(1)+' MB':'')),
         el('p',ob.built?'Compilado em '+formatTime(ob.built*1000):'Data de compilação indisponível'));
       const foot=el('div','','section-heading compact');
-      foot.append(info,action('Gerenciar OB',()=>changeOb(ob)));
+      const controls=el('div','','row-actions');
+      controls.append(action('Gerenciar OB',()=>changeOb(ob)));
+      if(['stored','deleting'].includes(ob.storage))controls.append(removeButton(ob));
+      foot.append(info,controls);
       item.append(head,el('p',distribution),el('p',ob.active+' online de '+ob.total+' instalações · '+(ob.released?'Lançamento em '+formatTime(ob.released):'Sem publicação'),'muted'),foot);
       return item;
     }));

@@ -3,7 +3,7 @@ import {sign} from "node:crypto";
 import {assert, int, string, enc, base64url, HttpError, apkInput, safeHash} from "./policy.mjs";
 import {verifiedBuild} from "./build-proof.mjs";
 
-import {schema,recordRun} from "./operations.mjs";
+import {schema,recordRun,storedRelease} from "./operations.mjs";
 const initialized = new WeakMap();
 export async function setup(db) {
   if (!initialized.has(db)) {
@@ -52,7 +52,7 @@ export async function dispatch(env, body, fetcher) {
   const name=string(body.ob??body.versionName,1,50);
   assert(!/[\r\n\t]/.test(name),400,"Nome inválido.");
   const method=body.method??"r2";
-  assert(["external","r2"].includes(method),400,"Distribuição inválida.");
+  assert(method==="r2",400,"Novas compilações são enviadas apenas ao R2. Atualize o painel.");
   const next=await env.DB.prepare(`SELECT max(v)+1 code FROM (SELECT 1 v UNION ALL SELECT max(code) FROM jobs
     UNION ALL SELECT max(version_code) FROM built_apks UNION ALL SELECT max(apk_version) FROM releases
     UNION ALL SELECT max(code) FROM release_identities UNION ALL SELECT max(code) FROM devices)`).first();
@@ -117,12 +117,61 @@ export async function builds(env,fetcher,sync=false) {
 
 const chunkSize = 32*1024*1024;
 const object = (hash,index) => "releases/"+hash+"/"+index;
+async function removed(db,hash){
+  return db.prepare("SELECT 1 FROM r2_removals WHERE hash=? AND parts>0").bind(hash).first();
+}
+
+// Seal D1 first. In case of a timeout the recorded object keys remain available
+// for a retry, while no publication or private download can reach missing parts.
+export async function removeR2(env,body,actor){
+  const db=env.DB, bucket=env.APK_STORE;
+  const code=int(body?.code,1), hash=safeHash(body?.hash);
+  assert(bucket?.delete && bucket.head,503,"Armazenamento indisponível.");
+  const match=`apk_version=? AND apk_sha256=? AND ${storedRelease("releases")}
+    AND EXISTS(SELECT 1 FROM r2_removals d WHERE d.code=releases.apk_version AND d.hash=releases.apk_sha256)`;
+  const results=await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO r2_removals(code,hash,parts,actor,requested)
+      SELECT b.version_code,b.sha256,coalesce(s.parts,0),?,unixepoch()
+      FROM built_apks b LEFT JOIN staged s ON s.code=b.version_code AND s.hash=b.sha256
+      WHERE b.version_code=? AND b.sha256=? AND (s.parts BETWEEN 1 AND 8 OR EXISTS(
+        SELECT 1 FROM releases r WHERE r.apk_version=b.version_code AND r.apk_sha256=b.sha256
+        AND r.removed_at IS NULL AND ${storedRelease("r")}))
+      AND NOT EXISTS(SELECT 1 FROM staged other WHERE other.hash=b.sha256 AND other.code<>b.version_code)`)
+      .bind(actor,code,hash),
+    db.prepare(`INSERT INTO release_audit(revision,action,actor)
+      SELECT revision,'remove',? FROM releases WHERE apk_url IS NOT NULL AND ${match}`).bind(actor,code,hash),
+    db.prepare(`UPDATE releases SET removed_at=coalesce(removed_at,datetime('now')),apk_url=NULL
+      WHERE ${match}`).bind(code,hash),
+    db.prepare(`DELETE FROM staged WHERE code=? AND hash=? AND EXISTS(
+      SELECT 1 FROM r2_removals WHERE code=? AND hash=?)`).bind(code,hash,code,hash),
+    db.prepare(`UPDATE build_events SET status='deleting' WHERE code=? AND method='r2'
+      AND EXISTS(SELECT 1 FROM r2_removals WHERE code=? AND hash=? AND finished IS NULL)`).bind(code,code,hash),
+    db.prepare("SELECT parts,finished FROM r2_removals WHERE code=? AND hash=?").bind(code,hash)
+  ]);
+  const row=results.at(-1).results[0];
+  assert(row,409,"APK não encontrado no R2 ou compartilhado com outra versão. Atualize a lista.");
+  if(row.finished!==null)return {deleted:true};
+  const keys=row.parts?Array.from({length:row.parts},(_,i)=>object(hash,i)):[`apks/${code}/${hash}.apk`];
+  try {
+    for(const key of keys)await bucket.delete(key);
+    for(const key of keys)if(await bucket.head(key))throw new Error();
+    await db.batch([
+      db.prepare("UPDATE r2_removals SET finished=unixepoch() WHERE code=? AND hash=? AND finished IS NULL").bind(code,hash),
+      db.prepare("UPDATE build_events SET status='deleted' WHERE code=? AND method='r2'").bind(code)
+    ]);
+  } catch {
+    throw new HttpError(503,"Distribuição interrompida. Exclusão pendente no R2. Tente novamente em OB das Versões.");
+  }
+  return {deleted:true};
+}
+
 export async function receivePart(req,env,index) {
   let proof;
   try { proof=JSON.parse(req.headers.get("X-Build-Proof")||"null"); }
   catch { throw new HttpError(400,"Metadados de compilação inválidos."); }
   const raw = await verifiedBuild(proof,env.APK_BUILD_PUBLIC_KEY);
   const apk = apkInput(raw,env.APK_CERT_SHA256,()=>null);
+  assert(!await removed(env.DB,apk.sha256),409,"APK excluído do R2.");
   const parts = Math.ceil(apk.size/chunkSize);
   assert(Array.isArray(raw.parts) && raw.parts.length===parts && index<parts,400,"Partes inválidas.");
   const hash = safeHash(raw.parts[index]);
@@ -140,6 +189,10 @@ export async function receivePart(req,env,index) {
     throw new HttpError(502,"R2 não confirmou a parte "+index+". Confira o tamanho, o SHA-256 e o bucket.");
   }
   assert(file?.size===size,502,"Falha ao salvar a parte.");
+  if(await removed(env.DB,apk.sha256)){
+    await env.APK_STORE.delete(object(apk.sha256,index));
+    throw new HttpError(409,"APK excluído do R2.");
+  }
   return {received:index};
 }
 
@@ -219,7 +272,10 @@ export async function registerArtifact(env,apk,raw,url=null,fetcher=fetch){
     }
     const link=await inspectLink(fetcher,url);
     assert(link.size===apk.size && link.sha256===apk.sha256,409,"O arquivo não corresponde ao APK assinado.");
-  }else await finishUpload(env,apk,raw.parts);
+  }else {
+    assert(!await removed(db,apk.sha256),409,"APK excluído do R2.");
+    await finishUpload(env,apk,raw.parts);
+  }
 
   // D1 rolls back the whole batch on a conflicting version (NOT NULL constraint).
   const statements=[db.prepare(`INSERT INTO built_apks(version_code,version_name,url,sha256,size,signer_sha256,commit_sha)

@@ -1,6 +1,20 @@
 import {assert,enc,int,safeHash,boundedBytes} from "./policy.mjs";
 
+// Only publications served by this Worker. A manual URL can point to the same bytes.
+export const storedRelease = alias => `(${alias}.publish_key GLOB 'hosted:*' OR
+  (${alias}.publish_key NOT GLOB 'manual:*' AND EXISTS(SELECT 1 FROM built_apks b
+   WHERE b.version_code=${alias}.apk_version AND b.sha256=${alias}.apk_sha256 AND b.url=${alias}.apk_url)))`;
+
 export const schema=[
+  `CREATE TABLE IF NOT EXISTS r2_removals(code INTEGER PRIMARY KEY, hash TEXT NOT NULL, parts INTEGER NOT NULL,
+    actor TEXT NOT NULL, requested INTEGER NOT NULL, finished INTEGER)`,
+  "CREATE INDEX IF NOT EXISTS removed_hash ON r2_removals(hash)",
+  `CREATE TRIGGER IF NOT EXISTS no_removed_parts BEFORE INSERT ON staged
+    WHEN EXISTS(SELECT 1 FROM r2_removals WHERE hash=NEW.hash AND parts>0)
+    BEGIN SELECT RAISE(ABORT,'removed artifact'); END`,
+  `CREATE TRIGGER IF NOT EXISTS no_removed_publication BEFORE INSERT ON releases
+    WHEN EXISTS(SELECT 1 FROM r2_removals WHERE code=NEW.apk_version AND hash=NEW.apk_sha256)
+    AND ${storedRelease("NEW")} BEGIN SELECT RAISE(ABORT,'removed artifact'); END`,
   "CREATE TABLE IF NOT EXISTS build_events(code INTEGER PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, updated INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS ob_policy(code INTEGER, hash TEXT, name TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active', metadata TEXT NOT NULL, PRIMARY KEY(code,hash))",
   "CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, banned INTEGER DEFAULT 0, hits INTEGER DEFAULT 0, info TEXT DEFAULT '{}')",
@@ -40,7 +54,7 @@ export async function recordRun(db,code,run){
   if(!Number.isFinite(time))return;
   await db.prepare("UPDATE jobs SET run=? WHERE code=? AND run IS NULL AND created<=?").bind(String(run.id),code,Date.parse(run.created_at)/1000+5).all();
   await db.prepare(`UPDATE build_events SET status=?,updated=? WHERE code=? AND updated<=?
-    AND status NOT IN ('ready','link','failure','cancelled','timed_out','missing')
+    AND status NOT IN ('ready','link','failure','cancelled','timed_out','missing','deleting','deleted')
     AND EXISTS(SELECT 1 FROM jobs WHERE code=? AND (run=? OR run IS NULL) AND created<=?)`)
     .bind(status,time,code,time,code,String(run.id),Date.parse(run.created_at)/1000+5).all();
 }
@@ -61,7 +75,10 @@ const catalog=`WITH artifacts AS (
  WHERE NOT EXISTS(SELECT 1 FROM built_apks b WHERE b.version_code=i.code AND b.sha256=i.hash)
  AND NOT EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=i.code AND r.apk_sha256=i.hash)
 ), usage AS (SELECT code,hash,count(*) total,sum(seen>=?) active FROM devices GROUP BY code,hash)
-SELECT a.*,coalesce(o.name,a.name) ob,coalesce(o.state,'active') state,
+SELECT a.*,CASE WHEN d.finished IS NOT NULL THEN 'deleted' WHEN d.code IS NOT NULL THEN 'deleting'
+ WHEN s.code IS NOT NULL OR EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=a.code AND r.apk_sha256=a.hash
+ AND r.removed_at IS NULL AND ${storedRelease("r")}) THEN 'stored' END storage,
+coalesce(o.name,a.name) ob,coalesce(o.state,'active') state,
 coalesce(u.total,0) total,coalesce(u.active,0) active,
 coalesce(json_extract(o.metadata,'$.method'),CASE WHEN s.ready IS NOT NULL OR EXISTS(SELECT 1 FROM releases r JOIN built_apks b
  ON b.version_code=r.apk_version AND b.url=r.apk_url WHERE r.apk_version=a.code AND r.apk_sha256=a.hash)
@@ -70,7 +87,7 @@ coalesce(json_extract(o.metadata,'$.date'),s.ready) built,
 (SELECT min(created_at) FROM releases WHERE apk_version=a.code AND apk_sha256=a.hash) released,
 EXISTS(SELECT 1 FROM releases WHERE apk_version=a.code AND apk_sha256=a.hash AND removed_at IS NULL) live
 FROM artifacts a LEFT JOIN ob_policy o USING(code,hash) LEFT JOIN staged s USING(code,hash)
-LEFT JOIN usage u USING(code,hash) ORDER BY a.code DESC`;
+LEFT JOIN r2_removals d USING(code,hash) LEFT JOIN usage u USING(code,hash) ORDER BY a.code DESC`;
 
 export async function operations(db,page,q,body){
   const now=Date.now();

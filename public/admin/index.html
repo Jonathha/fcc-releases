@@ -7,8 +7,8 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
-<link rel="stylesheet" href="/console.css?v=5">
-<script type="module" src="/admin.js?v=console8"></script>
+<link rel="stylesheet" href="/console.css?v=6">
+<script type="module" src="/admin.js?v=console9"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -69,9 +69,8 @@
      <div class="section-heading"><div><p class="eyebrow">GitHub App</p><h1 tabindex="-1">Compilações</h1><p class="lede">Gere o APK assinado a partir da main. Ele fica privado até a publicação.</p></div><button type="button" class="button secondary" id="sync-builds">Atualizar</button></div>
      <form class="card stack" id="build-form">
        <div class="section-heading compact"><h2>Gerar APK</h2><span id="connection" role="status" class="badge neutral">Consultando…</span></div>
-       <div class="pair"><label>Nome da OB<input name="ob" maxlength="50" placeholder="Ex.: OB55 · Aurora" required></label>
-       <label>Distribuição<select name="method"><option value="r2">Cloudflare R2</option><option value="external">Link externo</option></select></label></div>
-       <p class="hint">O código Android é gerado automaticamente. Para distribuição externa, informe o link após hospedar o APK assinado.</p>
+       <label>Nome da OB<input name="ob" maxlength="50" placeholder="Ex.: OB55 · Aurora" required></label>
+       <p class="hint">O código Android é automático. O APK assinado vai diretamente para o R2 privado, sem download no GitHub. Para publicar um link externo, use Nova atualização.</p>
 
        <div class="form-actions"><button type="submit" id="generate" class="button primary" disabled>Gerar APK</button></div>
        <p id="build-status" class="hint" role="status"></p>

@@ -391,8 +391,10 @@ test("automatic build code, signed GitHub events, no GitHub reads for normal ref
     calls++;
     if(url.endsWith("/access_tokens"))return Response.json({token:"test"});
     assert.equal(JSON.parse(init.body).inputs.release_version_code,"133");
+    assert.equal(JSON.parse(init.body).inputs.delivery,"r2");
     return Response.json({workflow_run_id:15});
   };
+  await assert.rejects(dispatch(env,{ob:"OB55",method:"external"},github),e=>e.status===400);
   await dispatch(env,{ob:"OB55",method:"r2"},github);
   const date=new Date().toISOString();
   const body={repository:{full_name:"Jonathha/free-claude-code"},workflow_run:{display_title:"FCC release 133",
@@ -436,4 +438,74 @@ test("durable logs acknowledge committed batches and tolerate a lost response",a
     assert.equal((await response.json()).ack,batch.at(-1).uid);
   }
   assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM events WHERE id=?").bind(id).first()).n,121);
+});
+
+test("R2 deletion requires admin, same origin, exact build and withdraws only stored offers",async()=>{
+  const {request,env,objects}=fixture();
+  const route="/api/admin/r2/delete", body={code:133,hash:APK_HASH};
+  assert.equal((await request(route,{...post(body),auth:false})).status,401);
+  assert.equal((await request(route,{...post(body),origin:"https://other.test"})).status,403);
+  assert.equal((await request(route,{auth:true})).status,405);
+  assert.equal((await request(route,post(body))).status,409);
+  const db=env.DB;
+  await db.prepare("INSERT INTO built_apks VALUES(133,'OB55',?,?,?,?,?)").bind("urn:fcc:build:133:"+APK_HASH,APK_HASH,APK.length,SIGNER,COMMIT).all();
+  await db.prepare("INSERT INTO staged VALUES(133,?,1,unixepoch())").bind(APK_HASH).all();
+  const key="releases/"+APK_HASH+"/0";
+  objects.set(key,{bytes:APK});
+  objects.set("unrelated",{bytes:APK});
+  const offer={kind:"apk",delivery:"hosted",versionCode:133,title:"Atualizar"};
+  const {revision}=await (await request("/api/admin/releases",post(offer))).json();
+  assert.ok(revision);
+  await db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,apk_version,apk_sha256,apk_url)
+    VALUES('manual:other','apk','notice','external','',1,132,133,?,'https://example.org/file.apk')`).bind(APK_HASH).all();
+  assert.equal((await request(route,post({...body,hash:"e".repeat(64)}))).status,409);
+  assert(objects.has(key));
+  const obs=async()=>(await (await request("/api/admin/obs",{auth:true})).json())[0];
+  assert.equal((await obs()).storage,"stored");
+  for(let i=0;i<2;i++)assert.equal((await request(route,post(body))).status,200);
+  assert.deepEqual([...objects.keys()],["unrelated"]);
+  assert.equal((await obs()).storage,"deleted");
+  assert.equal((await obs()).state,"active");
+  assert.equal((await db.prepare("SELECT count(*) n FROM releases WHERE removed_at IS NULL AND apk_url LIKE 'https://example.org/%'").first()).n,1);
+  assert.equal((await request("/api/admin/releases/"+revision+"/resume",post({}))).status,409);
+  assert.equal((await request("/api/admin/releases",post(offer))).status,404);
+  assert.equal((await request("/api/admin/download/133/"+APK_HASH,{auth:true})).status,404);
+  assert.equal((await request("/api/v1/apk/133/"+APK_HASH)).status,404);
+  assert.equal((await request("/api/internal/apk/proof",post(await proof(artifact)))).status,409);
+  assert.equal((await db.prepare("SELECT actor FROM r2_removals").first()).actor,EMAIL);
+});
+
+test("private multipart cleanup survives partial R2 failure and keeps build history",async()=>{
+  const {request,env,objects}=fixture();
+  const route="/api/admin/r2/delete",body={code:133,hash:APK_HASH};
+  await request("/api/admin/builds",{auth:true});
+  const db=env.DB;
+  await db.prepare("INSERT INTO built_apks VALUES(133,'OB55','urn:test',?,?,?,?)").bind(APK_HASH,33554433,SIGNER,COMMIT).all();
+  await db.prepare("INSERT INTO staged VALUES(133,?,2,unixepoch())").bind(APK_HASH).all();
+  await db.prepare("INSERT INTO build_events VALUES(133,'r2','ready',NULL,0)").all();
+  const prefix="releases/"+APK_HASH+"/";
+  for(const i of [0,1])objects.set(prefix+i,{bytes:APK});
+  const remove=env.APK_STORE.delete;
+  env.APK_STORE.delete=async key=>{if(key.endsWith("/1"))throw Error();await remove(key)};
+  assert.equal((await request(route,post(body))).status,503);
+  assert.equal(objects.size,1);
+  assert.equal((await db.prepare("SELECT status FROM build_events").first()).status,"deleting");
+  assert.equal((await (await request("/api/admin/obs",{auth:true})).json())[0].storage,"deleting");
+  assert.equal((await db.prepare("SELECT * FROM staged").first()),null);
+  env.APK_STORE.delete=remove;
+  assert.equal((await request(route,post(body))).status,200);
+  assert.equal(objects.size,0);
+  assert.equal((await db.prepare("SELECT status FROM build_events").first()).status,"deleted");
+  assert.ok(await db.prepare("SELECT 1 FROM built_apks").first());
+});
+
+test("legacy single-object R2 deletion disables its public download",async()=>{
+  const {request,objects}=fixture();
+  const build={...artifact,url:APK_URL};
+  await request("/api/internal/apk",{method:"POST",body:build,headers:{Authorization:"Bearer "+TOKEN}});
+  assert.equal((await request("/api/admin/releases",post({kind:"apk",url:APK_URL,title:"Nova versão",minVersion:120}))).status,201);
+  assert.equal(objects.size,1);
+  assert.equal((await request("/api/admin/r2/delete",post({code:133,hash:APK_HASH}))).status,200);
+  assert.equal(objects.size,0);
+  assert.equal((await request("/api/v1/apk/133/"+APK_HASH)).status,404);
 });

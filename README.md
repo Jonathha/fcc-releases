@@ -63,7 +63,7 @@ Worker. O painel consulta o D1. O botão Atualizar reconcilia execuções
 pendentes com o GitHub quando necessário. Sem webhook, a prova final ainda
 registra o resultado, mas falhas anteriores ao envio exigem essa consulta.
 
-Em Compilações, dê um nome à OB e escolha R2 ou link externo. O nome é
+Em Compilações, dê um nome à OB. O destino é sempre o R2 privado. O nome é
 também o versionName. O código interno avança a partir do maior registro
 conhecido. Confira se o D1 contém a versão mais recente já distribuída antes
 da primeira compilação. O painel não recupera números de bancos externos.
@@ -71,10 +71,10 @@ da primeira compilação. O painel não recupera números de bancos externos.
 - **R2** guarda as partes de 32 MiB em `releases/<sha256>/<índice>`.
   Mantenha o bucket privado, sem domínio público ou r2.dev. O D1 recebe
   o registro da compilação e da OB em lote após a conferência das partes.
-- **Link externo** mantém a prova pendente na fila. Extraia o APK de
-  `fcc-release-apk` na execução, hospede-o e use Validar link. O Worker
-  compara tamanho e hash. Use HTTPS com porta padrão, sem fragmento,
-  redirecionamento ou autenticação. O destino precisa servir o APK diretamente.
+- A Action não disponibiliza o APK assinado como artefato. Em uma execução
+  de release, o APK de depuração também fica fora dos artefatos.
+- Para uma publicação externa já hospedada, use Nova atualização e informe
+  o link HTTPS. Solicitações externas antigas ainda permitem validar o link.
 
 Use Distribuir para publicar. A criação manual de publicações antigas
 continua disponível. No Android, o protocolo 3 recebe arquivos R2
@@ -86,7 +86,13 @@ códigos menores que o destino. Exigem o app com presença verificada.
 A restrição controla as ofertas e o download no R2 do painel. Os links
 externos continuam sujeitos às regras da hospedagem de origem.
 Pausar e excluir interrompem a oferta. Excluir o link preserva o histórico
-de versões, os hashes e os artefatos da Action.
+de versões, os hashes e as partes no R2.
+
+Em Compilações ou OB das Versões, **Apagar do R2** exige confirmação.
+O Worker encerra as ofertas desse arquivo no D1, impede reenvios da mesma
+prova e remove os objetos do bucket. A OB e as publicações externas ficam
+preservadas. Se a remoção não for confirmada, use **Concluir exclusão** na
+aba de OBs. Para substituir um APK apagado, gere um novo código Android.
 
 ## Atualização do próprio site
 

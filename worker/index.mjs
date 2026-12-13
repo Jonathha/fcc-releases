@@ -1,7 +1,7 @@
 import {operations,workflow} from "./operations.mjs";
 import {transfer} from "./transfers.mjs";
 import {siteUpdateStatus,requestSiteUpdate} from "./site-update.mjs";
-import {setup,dispatch,builds,receivePart,registerArtifact,attachLink,stagedFile,changeRelease} from "./distribution.mjs";
+import {setup,dispatch,builds,removeR2,receivePart,registerArtifact,attachLink,stagedFile,changeRelease} from "./distribution.mjs";
 import {heartbeat,dashboard,sourceHash} from "./presence.mjs";
 import {admin} from "./auth.mjs";
 import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
@@ -101,6 +101,11 @@ export function makeHandler(fetcher=fetch) {
           sameOrigin(req);
           await boundedBody(req,500);
           return json(await requestSiteUpdate(env,fetcher),202);
+        }
+        if(p==="/api/admin/r2/delete"){
+          if(m!=="POST")throw method();
+          sameOrigin(req);
+          return json(await removeR2(env,await boundedBody(req,500),email));
         }
         if(p==="/api/admin/builds"){
           if(m==="GET")return json(await builds(env,fetcher,u.searchParams.get("sync")==="1"));

@@ -219,6 +219,8 @@ export async function publishApk(db, raw, actor, expectedSigner, bucket, fetcher
     .bind(version).first();
   assert(!duplicate, 409, "Esse APK já foi publicado.");
 
+  assert(!await db.prepare("SELECT 1 FROM r2_removals WHERE code=? AND hash=?").bind(version,row.sha256).first(),
+    409, "APK apagado do R2. Gere uma nova versão.");
   await verifyPublishedApk(row, fetcher);
   await cachePublishedApk(bucket, row, fetcher);
   const statement = db.prepare(`INSERT INTO releases(publish_key,kind,mode,title,notes,min_version,max_version,commit_sha,apk_version,apk_name,apk_url,apk_sha256,apk_size)
