@@ -67,14 +67,12 @@
    </section>
    <section id="compilacoes" class="panel" hidden>
      <div class="section-heading"><div><p class="eyebrow">GitHub App</p><h1 tabindex="-1">Compilações</h1><p class="lede">Gere o APK assinado a partir da main. Ele fica privado até a publicação.</p></div><button type="button" class="button secondary" id="sync-builds">Atualizar</button></div>
-     <form class="card stack" id="build-form">
+     <section class="card stack">
        <div class="section-heading compact"><h2>Gerar APK</h2><span id="connection" role="status" class="badge neutral">Consultando…</span></div>
-       <label>Nome da OB<input name="ob" maxlength="50" placeholder="Ex.: OB55 · Aurora" required></label>
-       <p class="hint">O código Android é automático. O APK assinado vai diretamente para o R2 privado, sem download no GitHub. Para publicar um link externo, use Nova atualização.</p>
-
-       <div class="form-actions"><button type="submit" id="generate" class="button primary" disabled>Gerar APK</button></div>
+       <p class="hint">Escolha a versão antes de compilar. O APK assinado vai para o R2 privado e só é oferecido aos usuários após a publicação em Distribuição.</p>
+       <div class="form-actions"><button type="button" id="generate" class="button primary" disabled>Gerar APK</button></div>
        <p id="build-status" class="hint" role="status"></p>
-     </form>
+     </section>
      <section class="card stack"><h2>Fila e arquivos</h2><div id="builds"></div></section>
    </section>
    <section class="panel" id="obs" hidden>
@@ -137,6 +135,22 @@
    </section>
  </main>
 </div>
+<dialog id="build-dialog" aria-labelledby="build-title">
+  <form id="build-form" class="dialog-content stack">
+    <h2 id="build-title">Configurar compilação</h2>
+    <label>Definir versão<select name="versionMode" id="build-mode"><option value="auto">Automática</option><option value="manual">Personalizada</option></select></label>
+    <p id="build-auto" class="hint"></p>
+    <div id="build-manual" class="pair" hidden>
+      <label>Versão visível<input name="versionName" maxlength="50" placeholder="Ex.: 2.5" required disabled></label>
+      <label>Código Android<input name="versionCode" type="number" min="2" max="999999999" step="1" inputmode="numeric" aria-describedby="build-code-help" required disabled></label>
+      <p id="build-code-help" class="hint"></p>
+    </div>
+    <label>Nome da OB (opcional)<input name="ob" maxlength="50" placeholder="Ex.: Aurora"></label>
+    <p class="hint">Compilar não publica a atualização.</p>
+    <div class="form-actions"><button type="button" class="button secondary" id="build-cancel">Cancelar</button><button type="submit" class="button primary" id="build-submit">Iniciar compilação</button></div>
+    <p id="build-form-status" role="status" class="hint" hidden></p>
+  </form>
+</dialog>
 <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog" class="dialog-content"><h2 id="confirm-title"></h2><p id="confirm-text" class="muted"></p><div id="confirm-preview"></div><div class="form-actions"><button type="submit" value="cancel" class="button secondary" autofocus>Cancelar</button><button type="submit" value="accept" class="button primary" id="confirm-yes">Confirmar</button></div></form></dialog>
 </body>
 </html>

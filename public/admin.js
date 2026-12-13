@@ -480,7 +480,8 @@ function removeButton(file) {
 function buildRow(file) {
   const row = el('article', '', 'update-row');
   const info = el('div');
-  info.append(el('h3', file.name + ' · código ' + file.code),
+  const label = file.ob && file.ob !== file.name ? file.ob + ' · versão ' + file.name : file.name;
+  info.append(el('h3', label + ' · código ' + file.code),
     el('p', (file.live ? 'Em distribuição' : 'Privado') + ' · ' +
       (file.size / 1048576).toFixed(1) + ' MB · ' + formatTime(file.ready * 1000), 'muted'), hashes(file.hash));
   const actions = el('div', '', 'row-actions');
@@ -496,6 +497,27 @@ function buildRow(file) {
   return row;
 }
 
+const buildDialog = $('#build-dialog');
+const buildForm = $('#build-form');
+let nextBuildCode = 0, buildConnected = false;
+function syncBuildForm() {
+  const manual = $('#build-mode').value === 'manual';
+  $('#build-auto').hidden = manual;
+  $('#build-manual').hidden = !manual;
+  $('#build-mode').disabled = buildForm.elements.ob.disabled = generating;
+  buildForm.elements.versionName.disabled = buildForm.elements.versionCode.disabled = !manual || generating;
+  buildForm.elements.versionCode.min = String(nextBuildCode || 2);
+  buildForm.elements.versionCode.placeholder = nextBuildCode ? String(nextBuildCode) : '';
+  $('#build-auto').textContent = nextBuildCode ? 'Versão visível e código Android: ' + nextBuildCode + '.' : 'Consultando o próximo código…';
+  $('#build-code-help').textContent = nextBuildCode ? 'Código mínimo: ' + nextBuildCode + '.' : '';
+  $('#generate').disabled = !buildConnected || !nextBuildCode || generating;
+  $('#build-submit').disabled = $('#generate').disabled;
+  $('#build-cancel').disabled = generating;
+}
+function buildFormStatus(message) {
+  $('#build-form-status').textContent = message;
+  $('#build-form-status').hidden = !message;
+}
 let watching=false;
 async function loadBuilds(sync=false) {
   if (fetchingBuilds || state.busy) return;
@@ -505,7 +527,10 @@ async function loadBuilds(sync=false) {
     const data = await api('/api/admin/builds'+(sync===true?'?sync=1':''));
     watching=data.jobs.some(j=>Date.now()/1000-j.created<7200&&!data.files.some(f=>f.code===j.code)&&['queued','requested','in_progress','pending','waiting'].includes(j.status));
     $('#connection').textContent = data.error || (data.connected ? 'GitHub configurado' : 'GitHub App pendente');
-    $('#generate').disabled = !data.connected || generating;
+    buildConnected = data.connected;
+    nextBuildCode = Number.isSafeInteger(data.nextVersionCode) && data.nextVersionCode >= 2 &&
+      data.nextVersionCode <= 999999999 ? data.nextVersionCode : 0;
+    syncBuildForm();
     if (!data.connected) $('#build-status').textContent = 'Configure a instalação do GitHub App no Worker para liberar a compilação.';
     if (state.busy) return;
     if(!data.error && data.connected && !watching && $('#build-status').textContent.startsWith('Compilação solicitada'))
@@ -519,7 +544,8 @@ async function loadBuilds(sync=false) {
       cancelled: 'Cancelada', success: 'Concluída', failure: 'Falhou', timed_out: 'Tempo esgotado', skipped: 'Ignorada' };
     const rows = data.jobs.filter(j => !data.files.some(f => f.code === j.code)).map(job => {
       const line = el('article', '', 'update-row');
-      line.append(el('h3', job.name + ' · código ' + job.code), el('span', labels[job.status] || 'Aguardando confirmação', 'badge neutral'));
+      const label = job.ob && job.ob !== job.name ? job.ob + ' · versão ' + job.name : job.name;
+      line.append(el('h3', label + ' · código ' + job.code), el('span', labels[job.status] || 'Aguardando confirmação', 'badge neutral'));
       if(job.run){
         const run=el('a','Ver execução','quiet-link');
         run.href='https://github.com/Jonathha/free-claude-code/actions/runs/'+job.run;
@@ -543,23 +569,41 @@ async function loadBuilds(sync=false) {
   }
 }
 
-$('#build-form').addEventListener('submit', async event => {
+$('#generate').addEventListener('click', () => {
+  if ($('#generate').disabled || buildDialog.open) return;
+  buildForm.reset();
+  buildFormStatus('');
+  syncBuildForm();
+  buildDialog.showModal();
+});
+$('#build-mode').addEventListener('change', syncBuildForm);
+$('#build-cancel').addEventListener('click', () => { if (!generating) buildDialog.close(); });
+buildDialog.addEventListener('cancel', event => { if (generating) event.preventDefault(); });
+buildForm.addEventListener('submit', async event => {
   event.preventDefault();
-  if (generating || !state.authorized) return;
-  const data = new FormData(event.target);
+  if (generating || !state.authorized || !buildDialog.open || $('#build-submit').disabled) return;
+  const data = new FormData(buildForm);
+  const body = {versionMode:data.get('versionMode'),method:'r2'};
+  const ob = data.get('ob').trim();
+  if (ob) body.ob = ob;
+  if (body.versionMode === 'manual') {
+    body.versionName = data.get('versionName').trim();
+    body.versionCode = Number(data.get('versionCode'));
+  }
   generating = true;
-  $('#generate').disabled = true;
-  $('#build-status').textContent = 'Solicitando compilação…';
+  syncBuildForm();
+  buildFormStatus('Solicitando compilação…');
   try {
-    const result = await api('/api/admin/builds', jsonPost({ob:data.get('ob').trim(),method:'r2'}));
-    $('#build-status').textContent = 'Compilação solicitada' + (result.run ? ' · execução ' + result.run : '') + '. O APK ficará privado.';
-    event.target.reset();
+    const result = await api('/api/admin/builds', jsonPost(body));
+    $('#build-status').textContent = 'Compilação solicitada · código ' + result.code +
+      (result.run ? ' · execução ' + result.run : '') + '. O APK ficará privado.';
+    buildDialog.close();
   } catch (error) {
-    if (!goToLogin(error)) $('#build-status').textContent = error.message;
+    if (!goToLogin(error)) buildFormStatus(error.message);
   } finally {
-    generating = false;
-    $('#generate').disabled = false;
     await loadBuilds();
+    generating = false;
+    syncBuildForm();
   }
 });
 $('#sync-builds').addEventListener('click', () => loadBuilds(true));

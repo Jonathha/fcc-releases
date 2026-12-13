@@ -21,7 +21,8 @@ progress::-webkit-progress-value{background:var(--primary);border-radius:1rem}
 #build-status:empty{display:none}
 #device-list .update-row{grid-template-columns:minmax(0,1fr)}
 #device-list time{font-size:.88rem;color:var(--muted)}
-#external[hidden]{display:none}
+#external[hidden],#build-manual[hidden]{display:none}
+#build-code-help{grid-column:1/-1}
 @media(max-width:960px){.dashboard{grid-template-columns:13rem minmax(0,1fr)}.update-row{grid-template-columns:minmax(0,1fr)}.row-actions{justify-content:flex-start}}
 @media(max-width:750px){.dashboard{display:block}.side{height:auto;position:static;padding:1rem}.side-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding-bottom:0}.side-nav a{justify-content:flex-start;padding:.5rem;gap:.4rem}.side-nav svg{display:block}.work{padding-top:.8rem}.work-bar{margin-bottom:1.2rem}.pair{grid-template-columns:1fr}}
 @media(max-width:400px){.side-nav a{font-size:.8rem}.pager{gap:.3rem;font-size:.83rem}.pager .button{padding:.42rem .58rem}}

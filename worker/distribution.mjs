@@ -48,28 +48,36 @@ async function access(env, fetcher) {
   return token;
 }
 
+// D1 limits compound SELECTs to five terms; compare individual maxima instead.
+const nextCode=`max(1,
+  coalesce((SELECT max(code) FROM jobs),1),
+  coalesce((SELECT max(version_code) FROM built_apks),1),
+  coalesce((SELECT max(apk_version) FROM releases),1),
+  coalesce((SELECT max(code) FROM release_identities),1),
+  coalesce((SELECT max(code) FROM devices),1)
+)+1`;
+const versionLimit=999999999;
+const nextVersionCode=async db=>(await db.prepare("SELECT "+nextCode+" code").first()).code;
+
 export async function dispatch(env, body, fetcher) {
-  const name=string(body.ob??body.versionName,1,50);
-  assert(!/[\r\n\t]/.test(name),400,"Nome inválido.");
-  const method=body.method??"r2";
+  const mode=body.versionMode, method=body.method??"r2",db=env.DB;
+  assert(mode===undefined || mode==="auto" || mode==="manual",400,"Modo de versão inválido.");
   assert(method==="r2",400,"Novas compilações são enviadas apenas ao R2. Atualize o painel.");
-  // D1 limits compound SELECTs to five terms; compare individual maxima instead.
-  const next=await env.DB.prepare(`SELECT max(1,
-    coalesce((SELECT max(code) FROM jobs),1),
-    coalesce((SELECT max(version_code) FROM built_apks),1),
-    coalesce((SELECT max(apk_version) FROM releases),1),
-    coalesce((SELECT max(code) FROM release_identities),1),
-    coalesce((SELECT max(code) FROM devices),1)
-  )+1 code`).first();
-  const code=int(body.versionCode??next.code,next.code,999999999);
-  const db = env.DB;
-  assert(!await db.prepare("SELECT 1 FROM built_apks WHERE version_code=?").bind(code).first(),409,"Este código já tem um APK assinado. Escolha outro.");
+  const next=await nextVersionCode(db);
+  assert(next<=versionLimit,409,"Não há um código Android maior disponível.");
+  const code=int(mode==="auto"?next:mode==="manual"?body.versionCode:body.versionCode??next,next,versionLimit);
+  const name=string(mode==="auto"?String(code):mode==="manual"?body.versionName:body.ob??body.versionName,1,50);
+  const ob=mode?string(body.ob??"OB "+code,1,50):name;
+  assert(!/[\r\n\t]/.test(name+ob),400,"Nome ou versão inválida.");
+  const detail=ob===name?null:JSON.stringify({ob});
   const token = await access(env,fetcher);
   const [lock]=await db.batch([
-    db.prepare("INSERT OR IGNORE INTO jobs(code,name,created) VALUES (?,?,unixepoch()) RETURNING code").bind(code,name),
-    db.prepare("INSERT OR IGNORE INTO build_events VALUES(?,?,'queued',NULL,0)").bind(code,method)
+    db.prepare(`INSERT OR IGNORE INTO jobs(code,name,created)
+      SELECT ?,?,unixepoch() WHERE ?>=(${nextCode}) RETURNING code`).bind(code,name,code),
+    db.prepare(`INSERT OR IGNORE INTO build_events
+      SELECT ?,?,'queued',?,0 WHERE EXISTS(SELECT 1 FROM jobs WHERE code=?)`).bind(code,method,detail,code)
   ]);
-  assert(lock.results.length,409,"Já existe uma solicitação para este código. Atualize a lista.");
+  assert(lock.results.length,409,"O próximo código mudou. Confira o valor atualizado antes de tentar novamente.");
   let result;
   try { result = await fetcher(repo+"/actions/workflows/git-runtime.yml/dispatches",{
     method:"POST",headers:headers(token),redirect:"error",
@@ -87,15 +95,16 @@ export async function dispatch(env, body, fetcher) {
   }
   const id = result.status === 204 ? null : (await result.json()).workflow_run_id;
   if (id) await db.prepare("UPDATE jobs SET run=? WHERE code=?").bind(String(id),code).all();
-  return {requested:true,run:id??null};
+  return {requested:true,run:id??null,code};
 }
 
 export async function builds(env,fetcher,sync=false) {
   const db = env.DB;
   const {results:files} = await db.prepare(`SELECT s.code,s.hash,s.ready,b.version_name AS name,b.size,
+    (SELECT o.name FROM ob_policy o WHERE o.code=s.code AND o.hash=s.hash) AS ob,
     EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=s.code AND r.apk_sha256=s.hash AND r.removed_at IS NULL AND r.publish_key GLOB 'hosted:*' AND NOT EXISTS(SELECT 1 FROM ob_policy o WHERE o.code=s.code AND o.hash=s.hash AND o.state<>'active')) AS live
     FROM staged s JOIN built_apks b ON b.version_code=s.code AND b.sha256=s.hash ORDER BY s.code DESC`).all();
-  const {results:jobs} = await db.prepare("SELECT j.*,e.method,e.status,json_extract(o.metadata,'$.location') location FROM jobs j LEFT JOIN build_events e USING(code) LEFT JOIN ob_policy o ON o.code=j.code AND e.method='external' AND o.hash=(SELECT sha256 FROM built_apks WHERE version_code=j.code) ORDER BY j.code DESC LIMIT 30").all();
+  const {results:jobs} = await db.prepare("SELECT j.*,e.method,e.status,json_extract(o.metadata,'$.location') location,json_extract(e.detail,'$.ob') ob FROM jobs j LEFT JOIN build_events e USING(code) LEFT JOIN ob_policy o ON o.code=j.code AND e.method='external' AND o.hash=(SELECT sha256 FROM built_apks WHERE version_code=j.code) ORDER BY j.code DESC LIMIT 30").all();
   const configured = connected(env);
   let error;
   const pending=jobs.filter(j=>!files.some(f=>f.code===j.code)&&(!j.status||["unknown","queued","requested","in_progress","waiting","pending"].includes(j.status)));
@@ -116,7 +125,7 @@ export async function builds(env,fetcher,sync=false) {
       }
     } catch {error="Não foi possível consultar o GitHub App.";}
   }
-  return {files,jobs,connected:configured,error};
+  return {files,jobs,connected:configured,error,nextVersionCode:await nextVersionCode(db)};
 }
 
 const chunkSize = 32*1024*1024;
@@ -264,7 +273,7 @@ export async function changeRelease(db,revision,action,actor) {
 
 export async function registerArtifact(env,apk,raw,url=null,fetcher=fetch){
   const db=env.DB, code=apk.versionCode;
-  const job=await db.prepare("SELECT name,method,status FROM jobs JOIN build_events USING(code) WHERE code=?").bind(code).first();
+  const job=await db.prepare("SELECT name,method,status,json_extract(detail,'$.ob') ob FROM jobs JOIN build_events USING(code) WHERE code=?").bind(code).first();
   const method=raw.delivery||"r2";
   assert(["external","r2"].includes(method) && (!job || job.name===apk.versionName && job.method===method),409,"A prova difere da solicitação.");
   if(method==="external"){
@@ -289,7 +298,7 @@ export async function registerArtifact(env,apk,raw,url=null,fetcher=fetch){
     .bind(code,apk.versionName,apk.url,apk.sha256,apk.size,apk.signer,apk.commit)];
   if(!url)statements.push(db.prepare("INSERT OR IGNORE INTO staged VALUES(?,?,?,unixepoch())").bind(code,apk.sha256,raw.parts.length));
   statements.push(db.prepare("INSERT OR IGNORE INTO ob_policy(code,hash,name,metadata) VALUES(?,?,?,?)")
-    .bind(code,apk.sha256,apk.versionName,JSON.stringify({method,date:raw.builtAt??Math.floor(Date.now()/1000),location:url||"releases/"+apk.sha256+"/"})),
+    .bind(code,apk.sha256,job?.ob??apk.versionName,JSON.stringify({method,date:raw.builtAt??Math.floor(Date.now()/1000),location:url||"releases/"+apk.sha256+"/"})),
     db.prepare("UPDATE build_events SET status='ready',detail=NULL,updated=unixepoch()*1000 WHERE code=?").bind(code));
   await db.batch(statements);
   return {registered:true};

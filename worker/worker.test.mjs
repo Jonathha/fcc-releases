@@ -476,6 +476,78 @@ test("automatic build code, signed GitHub events, no GitHub reads for normal ref
   assert.equal(calls,2);
 });
 
+test("build settings select automatic or manual Android versions without publishing",async()=>{
+  const {request,env}=fixture();
+  const {dispatch,builds}=await import("./distribution.mjs");
+  const {generateKeyPairSync}=await import("node:crypto");
+  Object.assign(env,{GITHUB_APP_ID:"3",GITHUB_INSTALLATION_ID:"4",
+    GITHUB_APP_KEY:generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"})});
+  assert.equal((await request("/api/admin/builds",{auth:true})).status,200);
+  await env.DB.prepare("INSERT INTO release_identities VALUES(?,?,?)").bind(132,APK_HASH,1).all();
+  const calls=[];
+  const github=async(url,init)=>{
+    if(url.endsWith("/access_tokens"))return Response.json({token:"version-test"});
+    assert.ok(url.endsWith("/dispatches"));
+    calls.push(JSON.parse(init.body).inputs);
+    return Response.json({workflow_run_id:20+calls.length});
+  };
+  assert.equal((await builds(env,github)).nextVersionCode,133);
+  const manual={versionMode:"manual",versionCode:140,versionName:"2.5",ob:"Aurora"};
+  await assert.rejects(dispatch(env,{...manual,versionCode:132},github),{status:400});
+  await assert.rejects(dispatch(env,{...manual,versionName:""},github),{status:400});
+  await assert.rejects(dispatch(env,{...manual,ob:"invalid\nname"},github),{status:400});
+  assert.equal(calls.length,0);
+  const auto=await dispatch(env,{versionMode:"auto",ob:"Primeira automática"},github);
+  assert.equal(auto.code,133);
+  assert.equal(calls[0].release_version_name,"133");
+  assert.equal((await builds(env,github)).jobs[0].ob,"Primeira automática");
+  const custom=await dispatch(env,manual,github);
+  assert.equal(custom.code,140);
+  assert.equal(calls[1].release_version_code,"140");
+  assert.equal(calls[1].release_version_name,"2.5");
+  assert.equal(calls[1].delivery,"r2");
+  assert.equal((await builds(env,github)).nextVersionCode,141);
+  await assert.rejects(dispatch(env,manual,github),{status:400});
+  const built={...artifact,versionCode:140,versionName:"2.5",delivery:"r2"};
+  env.APK_STORE.head=async()=>({size:APK.length,checksums:{sha256:await crypto.subtle.digest("SHA-256",APK)}});
+  assert.equal((await request("/api/internal/apk/proof",post(await proof({...built,versionName:"Aurora"})))).status,409);
+  for(let i=0;i<2;i++) assert.equal((await request("/api/internal/apk/proof",post(await proof(built)))).status,201);
+  assert.equal((await builds(env,github)).files[0].name,"2.5");
+  const obs=await (await request("/api/admin/obs",{auth:true})).json();
+  assert.deepEqual([obs[0].ob,obs[0].name,obs[0].live],["Aurora","2.5",0]);
+  assert.equal((await env.DB.prepare("SELECT count(*) n FROM releases").first()).n,0);
+  assert.equal((await request("/api/v1/apk/140/"+APK_HASH)).status,404);
+  assert.equal(calls.length,2);
+});
+
+test("a late build request cannot reserve a code below another accepted build",async()=>{
+  const {env,request}=fixture();
+  const {dispatch}=await import("./distribution.mjs");
+  const {generateKeyPairSync}=await import("node:crypto");
+  Object.assign(env,{GITHUB_APP_ID:"7",GITHUB_INSTALLATION_ID:"8",
+    GITHUB_APP_KEY:generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"})});
+  await request("/api/admin/builds",{auth:true});
+  const entered=Promise.withResolvers(),resume=Promise.withResolvers();
+  let tokenCalls=0;
+  const dispatched=[];
+  const github=async(url,init)=>{
+    if(url.endsWith("/access_tokens")){
+      if(++tokenCalls===1){entered.resolve();await resume.promise;}
+      return Response.json({token:"race-test"});
+    }
+    dispatched.push(JSON.parse(init.body).inputs.release_version_code);
+    return new Response(null,{status:204});
+  };
+  const pending=dispatch(env,{versionMode:"auto"},github);
+  await entered.promise;
+  try {
+    assert.equal((await dispatch(env,{versionMode:"manual",versionCode:10,versionName:"1.0"},github)).code,10);
+  } finally { resume.resolve(); }
+  await assert.rejects(pending,{status:409});
+  assert.deepEqual(dispatched,["10"]);
+  assert.deepEqual((await env.DB.prepare("SELECT code FROM build_events").all()).results.map(x=>x.code),[10]);
+});
+
 test("durable logs acknowledge committed batches and tolerate a lost response",async()=>{
   const {env,request}=fixture();
   const id="e".repeat(64),now=Date.now();
