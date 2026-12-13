@@ -258,7 +258,7 @@ h2{font-size:1.17rem;letter-spacing:-.03em}
   .row-actions{display:grid;width:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
   .row-actions .button{font-size:.84rem;padding:.55rem .32rem;gap:.35rem}
   .row-actions .button svg{width:1rem;height:1rem}
-  .row-actions>:only-child,#builds .danger{grid-column:1/-1}
+  .row-actions>:only-child,#builds .danger,.ob-entry .row-actions>:first-child:nth-last-child(3){grid-column:1/-1}
   #filters{width:100%;display:grid;grid-template-columns:1fr 1.4fr 1fr}
   #filters button{padding-inline:.2rem;font-size:.83rem}
   .ob-entry .section-heading:last-child{padding-top:.55rem}

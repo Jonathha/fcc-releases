@@ -95,6 +95,13 @@ uma OB ativa. Versões já cadastradas mantêm o estado anterior, inclusive
 as antigas sem política explícita. Reenviar uma prova de compilação não
 altera o estado. O Worker cria o gatilho e as consultas do D1 na inicialização.
 
+**Apagar OB** retira a combinação de código e SHA-256 de todas as abas,
+inclusive da seleção manual, dos filtros e dos gráficos. O painel mantém
+as instalações e o histórico das ofertas por revisão. A exclusão preserva
+o APK, a política de acesso e as ofertas existentes. Para interromper a
+distribuição, pause ou exclua o link. Uma OB apagada não pode voltar a
+ser publicada ou retomada. Novos públicos restritos ignoram OBs apagadas.
+
 O alcance padrão contempla todas as versões anteriores. As opções restritas
 salvam o hash mais recentemente publicado de cada um dos últimos um ou três
 códigos menores que o destino. Exigem o app com presença verificada.

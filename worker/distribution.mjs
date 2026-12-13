@@ -103,10 +103,18 @@ export async function builds(env,fetcher,sync=false) {
   const {results:files} = await db.prepare(`SELECT s.code,s.hash,s.ready,b.version_name AS name,b.size,
     o.name AS ob,coalesce(o.state,'active') AS state,
     EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=s.code AND r.apk_sha256=s.hash AND r.removed_at IS NULL AND r.publish_key GLOB 'hosted:*' AND NOT EXISTS(SELECT 1 FROM ob_policy o WHERE o.code=s.code AND o.hash=s.hash AND o.state<>'active')) AS live
-    FROM staged s JOIN built_apks b ON b.version_code=s.code AND b.sha256=s.hash LEFT JOIN ob_policy o ON o.code=s.code AND o.hash=s.hash ORDER BY s.code DESC`).all();
-  const {results:jobs} = await db.prepare("SELECT j.*,e.method,e.status,json_extract(o.metadata,'$.location') location,json_extract(e.detail,'$.ob') ob FROM jobs j LEFT JOIN build_events e USING(code) LEFT JOIN ob_policy o ON o.code=j.code AND e.method='external' AND o.hash=(SELECT sha256 FROM built_apks WHERE version_code=j.code) ORDER BY j.code DESC LIMIT 30").all();
-  const {results:eligible}=await db.prepare(`SELECT b.version_code code,b.version_name name,coalesce(o.name,b.version_name) ob
-    FROM distributable_apks b LEFT JOIN ob_policy o ON o.code=b.version_code AND o.hash=b.sha256
+    FROM staged s JOIN visible_apks b ON b.version_code=s.code AND b.sha256=s.hash
+    LEFT JOIN ob_policy o ON o.code=s.code AND o.hash=s.hash
+    ORDER BY s.code DESC`).all();
+  const {results:jobs} = await db.prepare(`SELECT j.*,e.method,e.status,
+      json_extract(o.metadata,'$.location') location,json_extract(e.detail,'$.ob') ob
+    FROM jobs j LEFT JOIN build_events e USING(code)
+    LEFT JOIN built_apks b ON b.version_code=j.code
+    LEFT JOIN ob_policy o ON o.code=j.code AND e.method='external' AND o.hash=b.sha256
+    WHERE NOT EXISTS(SELECT 1 FROM removed_obs x WHERE x.code=j.code AND x.hash=b.sha256)
+    ORDER BY j.code DESC LIMIT 30`).all();
+  const {results:eligible}=await db.prepare(`SELECT b.version_code code,b.sha256 hash,b.version_name name,coalesce(o.name,b.version_name) ob
+    FROM publishable_apks b LEFT JOIN ob_policy o ON o.code=b.version_code AND o.hash=b.sha256
     WHERE b.signer_sha256=? AND b.version_code>1 ORDER BY b.version_code DESC`).bind(env.APK_CERT_SHA256??"").all();
   const configured = connected(env);
   let error;
@@ -253,7 +261,8 @@ export async function audience(db,scope,version) {
     FROM (
       SELECT apk_version,apk_sha256,revision FROM releases WHERE kind='apk'
       UNION ALL SELECT code,hash,revision FROM release_identities
-    ) WHERE apk_version<? AND apk_sha256 IS NOT NULL)
+    ) candidates WHERE apk_version<? AND apk_sha256 IS NOT NULL
+      AND NOT EXISTS(SELECT 1 FROM removed_obs x WHERE x.code=candidates.apk_version AND x.hash=candidates.apk_sha256))
     WHERE pos=1 ORDER BY apk_version DESC LIMIT ?`).bind(version,scope).all();
   assert(results.length,409,"Não há versão anterior registrada para esse público.");
   return results;
@@ -266,7 +275,8 @@ export async function changeRelease(db,revision,action,actor) {
   const sql=action==="delete" ? "UPDATE releases SET apk_url=NULL,removed_at=COALESCE(removed_at,datetime('now'))" :
     action==="pause" ? "UPDATE releases SET removed_at=datetime('now')" : "UPDATE releases SET removed_at=NULL";
   const guard=action==="resume" ? ` AND NOT EXISTS(SELECT 1 FROM ob_policy
-    WHERE code=releases.apk_version AND hash=releases.apk_sha256 AND state<>'active')` : "";
+    WHERE code=releases.apk_version AND hash=releases.apk_sha256
+      AND (state<>'active' OR json_extract(metadata,'$.removedAt') IS NOT NULL))` : "";
   const [updated]=await db.batch([
     db.prepare(sql+" WHERE revision=? AND apk_url IS NOT NULL"+guard+" RETURNING revision").bind(revision),
     db.prepare("INSERT INTO release_audit(revision,action,actor) SELECT revision,?,? FROM releases WHERE revision=? AND changes()>0").bind(action==="resume"?"publish":"remove",actor,revision)

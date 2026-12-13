@@ -965,3 +965,95 @@ test("pending and suspended OB cannot be published, resumed or activated by repl
   assert.equal((await env.DB.prepare("SELECT state FROM ob_policy WHERE code=6").first()).state,"active");
   assert.equal((await request("/api/v1/apk/6/"+APK_HASH)).status,404);
 });
+
+test("removed active OB leaves all admin selectors, builds and charts without deleting devices or offers",async()=>{
+  const f=fixture(),{request,env}=f,db=env.DB;
+  const get=async path=>{
+    const r=await request("/api/admin/"+path,{auth:true});
+    assert.equal(r.status,200,path);
+    return r.json();
+  };
+  await db.prepare("CREATE VIEW distributable_apks AS SELECT * FROM built_apks").all();
+  await privateBuild(f);
+  await releaseOb(request,6);
+  await db.prepare("INSERT INTO jobs VALUES(6,'OB6','123',unixepoch())").all();
+  await db.prepare("INSERT INTO build_events VALUES(6,'r2','ready',NULL,0)").all();
+  await db.prepare("INSERT INTO devices VALUES(?,?,?,?,?,?,?)")
+    .bind("a".repeat(64),6,APK_HASH,"fixture",Date.now(),1,Date.now()+60000).all();
+  const other="f".repeat(64);
+  await db.prepare("INSERT INTO release_identities VALUES(5,?,1)").bind(other).all();
+  const publish=(extra={})=>request("/api/admin/releases",post({kind:"apk",delivery:"hosted",versionCode:6,title:"Atualização",...extra}));
+  assert.equal((await get("apk/builds")).builds.length,1);
+  assert.equal((await get("builds")).eligible.length,1);
+  assert.equal((await get("devices")).versions.length,1);
+  const {revision}=await (await publish()).json();
+  assert.ok(revision);
+  const del=await request("/api/admin/obs",{method:"DELETE",auth:true,body:{code:6,hash:APK_HASH}});
+  assert.equal(del.status,200);
+  const builds=await get("builds");
+  assert.deepEqual(builds.eligible,[]);
+  assert.deepEqual(builds.files,[]);
+  assert.deepEqual(builds.jobs,[]);
+  assert.equal(builds.nextVersionCode,7);
+  assert.deepEqual((await get("apk/builds")).builds,[]);
+  assert.deepEqual((await get("obs")).map(o=>o.code),[5]);
+  assert.deepEqual((await get("metrics")).obs,[]);
+  const devices=await get("devices");
+  assert.deepEqual(devices.versions,[]);
+  assert.equal(devices.count,1);
+  assert.equal(devices.devices[0].obRemoved,1);
+  assert.equal(devices.devices[0].code,null);
+  assert.equal(devices.devices[0].hash,null);
+  assert.equal(devices.devices[0].name,null);
+  assert.equal((await get("devices?ob="+APK_HASH)).count,0);
+  const history=await get("releases");
+  assert.equal(history.releases[0].revision,revision);
+  assert.equal(history.releases[0].versionCode,null);
+  assert.equal(history.releases[0].versionName,null);
+  assert.equal(history.releases[0].hash,null);
+  assert.equal((await publish()).status,409);
+  assert.equal((await publish({delivery:"manual",versionName:"OB6",url:"https://cdn.example.org/test.apk"})).status,409);
+  const {audience}=await import("./distribution.mjs");
+  assert.deepEqual((await audience(db,1,7)).map(o=>o.code),[5]);
+  const offer=await manifest(await request("/api/v1/update?versionCode=5&protocol=4"));
+  assert.equal(offer.apk.versionCode,6);
+  const change=op=>request("/api/admin/releases/"+revision+"/"+op,post({}));
+  assert.equal((await change("pause")).status,200);
+  assert.equal((await change("resume")).status,409);
+  assert.equal((await change("delete")).status,200);
+  assert.equal((await env.APK_STORE.head("releases/"+APK_HASH+"/0")).size,APK.length);
+});
+
+test("deleting a previous OB hides its identity without changing saved audiences or another hash of the same version",async()=>{
+  const f=fixture(),{request,env:{DB:db}}=f;
+  await privateBuild(f);
+  await releaseOb(request,6);
+  const first="1".repeat(64),second="2".repeat(64);
+  await db.prepare("INSERT INTO release_identities VALUES(5,?,1),(5,?,2)").bind(first,second).all();
+  const result=await request("/api/admin/releases",post({kind:"apk",delivery:"hosted",versionCode:6,title:"Atualização",scope:1}));
+  assert.ok((await result.json()).revision);
+  const history=async()=> (await (await request("/api/admin/releases",{auth:true})).json()).releases[0];
+  assert.deepEqual((await history()).sources,[{code:5,hash:second}]);
+  const del=await request("/api/admin/obs",{method:"DELETE",auth:true,body:{code:5,hash:second}});
+  assert.equal(del.status,200);
+  assert.deepEqual((await history()).sources,[]);
+  assert.equal((await history()).scope,1);
+  const saved=await db.prepare("SELECT sources FROM audiences").first();
+  assert.deepEqual(JSON.parse(saved.sources),[{code:5,hash:second}]);
+  const {audience}=await import("./distribution.mjs");
+  assert.deepEqual((await audience(db,1,6)).map(row=>({...row})),[{code:5,hash:first}]);
+  const builds=await (await request("/api/admin/builds",{auth:true})).json();
+  assert.deepEqual(builds.eligible.map(o=>o.hash),[APK_HASH]);
+});
+
+test("a pending OB can be deleted without releasing it and a stale release request stays denied",async()=>{
+  const f=fixture(),{request,env}=f;
+  await privateBuild(f);
+  const body={code:6,hash:APK_HASH};
+  assert.equal((await request("/api/admin/obs",{method:"DELETE",auth:true,body})).status,200);
+  assert.equal((await request("/api/admin/obs",post({...body,action:"release"}))).status,409);
+  const builds=await (await request("/api/admin/builds",{auth:true})).json();
+  assert.deepEqual(builds.files,[]);
+  assert.deepEqual(builds.eligible,[]);
+  assert.equal((await env.DB.prepare("SELECT state FROM ob_policy WHERE code=6").first()).state,"pending");
+});

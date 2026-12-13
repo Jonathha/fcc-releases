@@ -77,21 +77,22 @@ function releaseRow(row, recent = false) {
   meta.append(
     el('span', row.deleted ? 'Excluída' : row.removedAt ? (row.managed ? 'Pausada' : 'Retirada') : 'Publicada', `badge ${row.removedAt ? 'retired' : 'good'}`),
     el('span', `${updateBadge(row)} · Revisão ${row.revision}`, 'muted'),
-    el('span', `Versão ${row.versionName} · código ${row.versionCode}`, 'muted'),
   );
+  if (row.versionCode != null) meta.append(el('span', `Versão ${row.versionName} · código ${row.versionCode}`, 'muted'));
   const date = stamp(row.createdAt);
   if (date) meta.append(el('span', date, 'muted'));
   details.append(meta, el('h3', row.title));
   if (row.notes) details.append(el('p', row.notes, 'muted'));
   if (recent) {
     const status = meta.firstElementChild;
-    meta.replaceChildren(el('span', 'Código ' + row.versionCode), el('span', date || ''));
+    meta.replaceChildren(el('span', row.versionCode == null ? 'Revisão ' + row.revision : 'Código ' + row.versionCode), el('span', date || ''));
     const heading = el('div', '', 'release-heading');
     heading.append(details.querySelector('h3'), status);
     details.prepend(heading);
   }
   entry.append(details);
   if (row.hash) (recent ? meta : details).append(hashes(row.hash));
+  if (row.scope && !row.sources?.length) details.append(el('small', 'Público restrito'));
   if (row.sources?.length) details.append(el('small', 'Público · ' + row.sources.map(s => s.code + ' (' + s.hash.slice(0, 8) + ')').join(', ')));
   if (recent) {
     entry.dataset.revision = row.revision;
@@ -119,7 +120,7 @@ function releaseRow(row, recent = false) {
   } else if (canPurge(row)) {
     entry.append(action('Apagar do histórico', () => purgeHistory([row]), true));
   }
-  if (row.managed && !row.deleted) {
+  if (row.managed && !row.deleted && (!row.removedAt || row.versionCode != null)) {
     const actions = el('div', '', 'row-actions');
     actions.append(action(row.removedAt ? 'Retomar' : 'Pausar', () => change(row, row.removedAt ? 'resume' : 'pause'), false, row.removedAt ? 'resume' : 'pause'),
       action('Excluir link', () => change(row, 'delete'), true));
@@ -275,13 +276,16 @@ function metric(label, value) {
   return item;
 }
 
+let releaseSeq = 0;
 async function loadReleases(append = false) {
   const before = append ? state.nextBefore : null;
   if (append && !before) return;
+  const seq = ++releaseSeq;
   $('#more-releases').disabled = true;
   $('#more-releases').textContent = 'Consultando…';
   try {
     const data = await api('/api/admin/releases' + (before ? `?before=${before}` : ''));
+    if (seq !== releaseSeq) return;
     if (!Array.isArray(data.releases)) throw new Error('Histórico indisponível.');
     state.rows = [...new Map([...(append ? state.rows : []), ...data.releases].map(row => [row.revision, row])).values()]
       .sort((a, b) => b.revision - a.revision);
@@ -289,12 +293,14 @@ async function loadReleases(append = false) {
     state.nextBefore = data.nextBefore ?? null;
     renderRows();
   } catch (error) {
-    if (!goToLogin(error)) feedback(error.message, true);
+    if (seq === releaseSeq && !goToLogin(error)) feedback(error.message, true);
   } finally {
-    const more = $('#more-releases');
-    more.hidden = !state.nextBefore;
-    more.disabled = false;
-    more.textContent = 'Carregar atualizações anteriores';
+    if (seq === releaseSeq) {
+      const more = $('#more-releases');
+      more.hidden = !state.nextBefore;
+      more.disabled = false;
+      more.textContent = 'Carregar atualizações anteriores';
+    }
   }
 }
 
@@ -373,6 +379,7 @@ form.addEventListener('submit', async event => {
   apkUrl.readOnly = true;
   updateSubmit();
   submit.textContent = 'Publicando…';
+  let refreshOptions = false;
   try {
     const request = await publicationRequest(requestData);
     const result = await api('/api/admin/releases', {
@@ -387,6 +394,7 @@ form.addEventListener('submit', async event => {
     location.hash = 'atualizacoes';
     await loadReleases();
   } catch (error) {
+    refreshOptions = error.status === 409;
     if (!goToLogin(error)) draftError(error.message);
   } finally {
     state.busy = false;
@@ -395,6 +403,7 @@ form.addEventListener('submit', async event => {
     apkUrl.readOnly = false;
     submit.textContent = 'Publicar';
     updateSubmit();
+    if (refreshOptions) await loadBuilds();
   }
 });
 
@@ -560,13 +569,15 @@ function buildFormStatus(message) {
   $('#build-form-status').textContent = message;
   $('#build-form-status').hidden = !message;
 }
-let watching=false;
+let watching=false, buildSeq=0;
 async function loadBuilds(sync=false) {
   if (fetchingBuilds || state.busy) return;
+  const seq=++buildSeq;
   fetchingBuilds = true;
   $('#sync-builds').disabled = true;
   try {
     const data = await api('/api/admin/builds'+(sync===true?'?sync=1':''));
+    if(seq!==buildSeq)return;
     watching=data.jobs.some(j=>Date.now()/1000-j.created<7200&&!data.files.some(f=>f.code===j.code)&&['queued','requested','in_progress','pending','waiting'].includes(j.status));
     $('#connection').textContent = data.error || (data.connected ? 'GitHub configurado' : 'GitHub App pendente');
     buildConnected = data.connected;
@@ -583,6 +594,7 @@ async function loadBuilds(sync=false) {
       const label = build.ob === build.name ? build.name : build.ob + ' · versão ' + build.name;
       const option = new Option(label + ' · código ' + build.code, String(build.code));
       option.dataset.name = build.name;
+      option.dataset.hash = build.hash;
       option.dataset.hosted = String(hosted.has(build.code));
       return option;
     });
@@ -608,13 +620,15 @@ async function loadBuilds(sync=false) {
     rows.push(...data.files.map(buildRow));
     $('#builds').replaceChildren(...(rows.length ? rows : [el('p', 'Nenhuma compilação por aqui ainda.', 'muted')]));
   } catch (error) {
-    if (!goToLogin(error)) {
+    if (seq===buildSeq && !goToLogin(error)) {
       $('#build-status').textContent = error.message;
       if (!$('#nova').hidden) draftError(error.message);
     }
   } finally {
-    fetchingBuilds = false;
-    $('#sync-builds').disabled = false;
+    if(seq===buildSeq){
+      fetchingBuilds = false;
+      $('#sync-builds').disabled = false;
+    }
   }
 }
 
@@ -726,6 +740,11 @@ async function presence() {
     if (seq !== sequence) return;
     const count = data.count;
     const selector=$('#usage-ob'),selected=selector.value;
+    if(selected && !data.versions.some(v=>v.hash===selected)){
+      selector.value='';
+      devicePage=1;
+      return presence();
+    }
     if(!selector.matches(':focus')){
       selector.replaceChildren(new Option('Todas as OBs',''),...data.versions.map(v=>new Option((v.name||'APK')+' · '+v.code,v.hash)));
       selector.value=selected;
@@ -869,6 +888,7 @@ async function start() {
 const inspector=$('#inspector');
 $('#dismiss').onclick=()=>inspector.close();
 function inspect(title,...nodes){
+  delete inspector.dataset.obHash;
   $('#inspect-title').textContent=title;
   $('#inspect-message').textContent='';
   $('#inspect-body').replaceChildren(...nodes);
@@ -894,6 +914,47 @@ const effects={
   suspended:'Pausa a comunicação normal até a reativação. O uso local continua.',
   blocked:'Nega acesso protegido e retira o APK das ofertas.'
 };
+const obChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('fcc-ob-removed') : null;
+if(obChanges) obChanges.onmessage=({data})=>refreshAfterRemoval(data);
+
+async function refreshAfterRemoval({code,hash}){
+  // Ignore late responses, but keep drafts for other APKs in open tabs.
+  ++buildSeq;
+  fetchingBuilds=false;
+  $('#sync-builds').disabled=false;
+  if(inspector.dataset.obHash===hash) inspector.close();
+  const removed=[...source.options].find(option=>option.value===String(code) && option.dataset.hash===hash);
+  const reset=removed?.selected;
+  removed?.remove();
+  if(reset) syncSource(true);
+  const filter=$('#usage-ob');
+  if(filter.value===hash) devicePage=1;
+  [...filter.options].find(option=>option.value===hash)?.remove();
+  $('#builds').replaceChildren();
+  $('#numbers').replaceChildren();
+  ++metricSeq;
+  const tasks=[loadReleases(),presence(),loadObs()];
+  if(!$('#compilacoes').hidden || !$('#nova').hidden) tasks.push(loadBuilds());
+  if(!$('#metricas').hidden) tasks.push(loadMetrics());
+  await Promise.all(tasks);
+}
+
+function deleteObButton(ob){
+  return action('Apagar OB',async()=>{
+    if(!await confirmPublish({
+      title:'Apagar esta OB?',
+      message:'A OB sai de todas as abas e não poderá ser publicada novamente. O APK, as instalações e as ofertas existentes serão preservados.',
+      preview:ob.ob+' · código '+ob.code,
+      action:'Apagar OB',destructive:true
+    }))return;
+    const result=await api('/api/admin/obs',{...jsonPost({code:ob.code,hash:ob.hash}),method:'DELETE'});
+    if(!result.deleted)throw new Error('Exclusão da OB não confirmada.');
+    obChanges?.postMessage({code:ob.code,hash:ob.hash});
+    await refreshAfterRemoval(ob);
+    feedback('OB removida de todas as abas. O APK foi preservado.');
+  },true);
+}
+
 function changeOb(ob){
   const select=el('select'),help=el('p',effects[ob.state],'muted');
   for(const value of Object.keys(effects)) select.add(new Option(states[value],value));
@@ -901,23 +962,13 @@ function changeOb(ob){
   select.onchange=()=>help.textContent=effects[select.value];
   const label=el('label','Estado de '+ob.ob);label.append(select);
   const controls=el('div','','row-actions');
-  controls.append(action('Apagar OB',async()=>{
-    if(!await confirmPublish({
-      title:'Apagar esta OB?',
-      message:'A OB sai da lista em definitivo. O APK, as publicações e as regras de acesso não mudam.',
-      preview:ob.ob+' · código '+ob.code,
-      action:'Apagar OB',destructive:true
-    }))return;
-    const result=await api('/api/admin/obs',{...jsonPost({code:ob.code,hash:ob.hash}),method:'DELETE'});
-    if(!result.deleted)throw new Error('Exclusão da OB não confirmada.');
-    inspector.close();await loadObs();
-    feedback('OB apagada. O APK foi preservado.');
-  },true),action('Salvar estado',async()=>{
+  controls.append(deleteObButton(ob),action('Salvar estado',async()=>{
     await api('/api/admin/obs',jsonPost({code:ob.code,hash:ob.hash,state:select.value}));
     inspector.close();await loadObs();
   }));
   controls.lastElementChild.className='button primary';
   inspect('Gerenciar OB',label,help,controls);
+  inspector.dataset.obHash=ob.hash;
 }
 async function releaseOb(ob){
   if(!await confirmPublish({
@@ -957,7 +1008,7 @@ async function loadObs(silent=false){
       if(ob.state==='pending'){
         const release=action('Liberar OB',()=>releaseOb(ob),false,'release');
         release.className='button primary';
-        controls.append(release);
+        controls.append(release,deleteObButton(ob));
       }else controls.append(action('Gerenciar OB',()=>changeOb(ob),false,'settings'));
       if(['stored','deleting'].includes(ob.storage))controls.append(removeButton(ob));
       foot.append(info,controls);
@@ -978,20 +1029,27 @@ function deviceRow(d){
   const head=el('div','','section-heading compact');
   const status=d.banned?'Banido':d.state!=='active'?states[d.state]:d.expires<Date.now()?'Revalidar':d.online?'Online':'Offline';
   head.append(el('h3',info.model||'ID '+d.id.slice(0,12)),el('span',status,'badge '+(status==='Online'?'good':'neutral')));
-  const version=(d.name||'APK')+' · código '+d.code;
+  const version=d.obRemoved?'Instalação':(d.name||'APK')+' · código '+d.code;
   const time=formatTime(d.seen)+' · '+(d.hits===1?'1 sinal de atividade':countLabel(d.hits)+' sinais de atividade');
-  const details=()=>inspect('Instalação',el('p',version),el('p',time),el('p',d.expires>Date.now()?'Atestado válido até '+formatTime(d.expires):'Atestado expirado'),hashes(d.hash,d.id));
+  const details=()=>{
+    inspect('Instalação',el('p',version),el('p',time),
+      el('p',d.expires>Date.now()?'Atestado válido até '+formatTime(d.expires):'Atestado expirado'),
+      d.obRemoved?el('code',d.id):hashes(d.hash,d.id));
+    if(d.hash) inspector.dataset.obHash=d.hash;
+  };
   const more=()=>inspect('Ações da instalação',el('code',d.id),el('p',d.banned?'O acesso dependerá também da OB e da integridade.':'O bloqueio impede operações protegidas e preserva o uso local.'),
     action('Copiar identificador',()=>navigator.clipboard.writeText(d.id)),
     action(d.banned?'Desbanir dispositivo':'Banir dispositivo',async()=>{
       await api('/api/admin/ban',jsonPost({id:d.id,banned:!d.banned}));inspector.close();await presence();
     },!d.banned,d.banned?null:'ban'));
-  actions.append(action('Detalhes',details),action('Logs',()=>logs(d)),action('Ver OB',async()=>{
+  actions.append(action('Detalhes',details),action('Logs',()=>logs(d)));
+  if(!d.obRemoved)actions.append(action('Ver OB',async()=>{
     const rows=await api('/api/admin/obs');
     const ob=rows.find(r=>r.code===d.code && r.hash===d.hash);
     if(ob)changeOb(ob);
     else inspect('OB indisponível',el('p','O APK não está no catálogo.'),hashes(d.hash));
-  }),action('Mais…',more));
+  }));
+  actions.append(action('Mais…',more));
   item.append(head,el('p',version+(info.android?' · Android API '+info.android:'')),el('time',time,'muted'),actions);
   return item;
 }

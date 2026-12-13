@@ -26,8 +26,14 @@ export const schema=[
       INSERT INTO ob_policy(code,hash,name,state,metadata)
       VALUES(NEW.version_code,NEW.sha256,NEW.version_name,'pending','{}');
     END`,
-  `CREATE VIEW IF NOT EXISTS distributable_apks AS
-    SELECT b.* FROM built_apks b LEFT JOIN ob_policy o ON o.code=b.version_code AND o.hash=b.sha256
+  // Use a new view name: existing D1 databases retain the old distributable_apks definition.
+  `CREATE VIEW IF NOT EXISTS removed_obs AS
+    SELECT code,hash FROM ob_policy WHERE json_extract(metadata,'$.removedAt') IS NOT NULL`,
+  `CREATE VIEW IF NOT EXISTS visible_apks AS
+    SELECT b.* FROM built_apks b WHERE NOT EXISTS(
+      SELECT 1 FROM removed_obs x WHERE x.code=b.version_code AND x.hash=b.sha256)`,
+  `CREATE VIEW IF NOT EXISTS publishable_apks AS
+    SELECT b.* FROM visible_apks b LEFT JOIN ob_policy o ON o.code=b.version_code AND o.hash=b.sha256
     WHERE coalesce(o.state,'active')='active'`,
   "CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, banned INTEGER DEFAULT 0, hits INTEGER DEFAULT 0, info TEXT DEFAULT '{}')",
   // A legacy heartbeat also advances signed, invalidating the previous exit.
@@ -181,7 +187,9 @@ export async function operations(db,page,q,body){
       (SELECT count(*) FROM events WHERE level='ERROR' AND at>=?) errors,
       (SELECT count(*) FROM transfers WHERE complete AND started>=?) downloads FROM devices LEFT JOIN profiles USING(id)`).bind(start,start,start),
     db.prepare("SELECT day,count(*) devices,sum(hits) hits FROM activity WHERE day>=? GROUP BY day ORDER BY day DESC").bind(new Date(start).toISOString().slice(0,10)),
-    db.prepare("SELECT code,hash,name,count(*) total FROM devices LEFT JOIN ob_policy USING(code,hash) GROUP BY code,hash ORDER BY total DESC")
+    db.prepare(`SELECT d.code,d.hash,o.name,count(*) total FROM devices d LEFT JOIN ob_policy o USING(code,hash)
+      WHERE NOT EXISTS(SELECT 1 FROM removed_obs x WHERE x.code=d.code AND x.hash=d.hash)
+      GROUP BY d.code,d.hash ORDER BY total DESC`)
   ]);
   return {...counts.results[0],series:series.results,obs:obs.results};
 }

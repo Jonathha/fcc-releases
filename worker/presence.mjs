@@ -205,11 +205,11 @@ export async function sourceHash(db,req,version) {
 
 export async function dashboard(db,page,online,q=new URLSearchParams()) {
   const cutoff=Date.now()-150000;
-  const from=" FROM device_presence d LEFT JOIN profiles p USING(id) LEFT JOIN ob_policy o USING(code,hash)";
+  const from=" FROM device_presence d LEFT JOIN profiles p USING(id) LEFT JOIN ob_policy o USING(code,hash) LEFT JOIN removed_obs x USING(code,hash)";
   const args=[],filters=[];
   const mode=q.get("filter");
   if(online){filters.push("live_seen>=?");args.push(cutoff);}
-  if(q.get("ob")){filters.push("d.hash=?");args.push(safeHash(q.get("ob")));}
+  if(q.get("ob")){filters.push("d.hash=? AND x.code IS NULL");args.push(safeHash(q.get("ob")));}
   if(mode==="old")filters.push("d.code<(SELECT max(apk_version) FROM releases WHERE removed_at IS NULL)");
   if(mode==="banned")filters.push("p.banned=1");
   if(mode==="errors")filters.push("EXISTS(SELECT 1 FROM events e WHERE e.id=d.id AND level='ERROR')");
@@ -217,10 +217,14 @@ export async function dashboard(db,page,online,q=new URLSearchParams()) {
   const order=mode==="usage"?"hits DESC,seen DESC,id":"seen DESC,id";
   const [totals,devices,versions,count]=await db.batch([
     db.prepare("SELECT count(*) AS total,count(CASE WHEN live_seen>=? THEN 1 END) AS online FROM device_presence").bind(cutoff),
-    db.prepare(`SELECT d.id,d.code,d.hash,d.seen,d.expires,d.live_seen>=? online,coalesce(p.hits,0) hits,
-      p.info,p.banned,o.name,coalesce(o.state,'active') state`+from+where+" ORDER BY "+order+" LIMIT 5 OFFSET ?")
+    db.prepare(`SELECT d.id,CASE WHEN x.code IS NULL THEN d.code END code,
+      CASE WHEN x.code IS NULL THEN d.hash END hash,d.seen,d.expires,d.live_seen>=? online,coalesce(p.hits,0) hits,
+      p.info,p.banned,x.code IS NOT NULL obRemoved,CASE WHEN x.code IS NULL THEN o.name END name,coalesce(o.state,'active') state`+from+where+" ORDER BY "+order+" LIMIT 5 OFFSET ?")
       .bind(cutoff,...args,(page-1)*5),
-    db.prepare("SELECT d.code,d.hash,o.name,count(*) total,sum(live_seen>=?) online,max(seen) last FROM device_presence d LEFT JOIN ob_policy o USING(code,hash) GROUP BY d.code,d.hash ORDER BY d.code DESC").bind(cutoff),
+    db.prepare(`SELECT d.code,d.hash,o.name,count(*) total,sum(live_seen>=?) online,max(seen) last
+      FROM device_presence d LEFT JOIN ob_policy o USING(code,hash)
+      WHERE NOT EXISTS(SELECT 1 FROM removed_obs x WHERE x.code=d.code AND x.hash=d.hash)
+      GROUP BY d.code,d.hash ORDER BY d.code DESC`).bind(cutoff),
     db.prepare("SELECT count(*) n"+from+where).bind(...args)
   ]);
   return {...totals.results[0],count:count.results[0].n,devices:devices.results,versions:versions.results};
