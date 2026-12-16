@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="robots" content="noindex, nofollow">
+<title>Painel · FCC Releases</title>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/console.css?v=9">
+<script type="module" src="/admin.js?v=console13"></script>
+</head>
+<body>
+<a class="skip" href="#conteudo">Pular para o conteúdo</a>
+<div class="dashboard">
+ <aside class="side">
+   <a class="brand" href="/admin/" aria-label="Painel FCC Releases"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m6 7 5 5-5 5m8 0h4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>FCC <b>Releases</b></span></a>
+   <button id="toggle-nav" type="button" aria-controls="nav signout" aria-expanded="false">
+     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>Menu
+   </button>
+   <span class="side-label">Painel</span>
+   <nav id="nav" class="side-nav" aria-label="Seções do painel">
+     <a href="#visao-geral" data-page="visao-geral"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Visão geral</a>
+     <a href="#compilacoes" data-page="compilacoes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"/></svg>Compilações</a>
+     <a href="#atualizacoes" data-page="atualizacoes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3 M6 9l6-6 6 6 M3 14v6h18v-6"/></svg>Distribuição</a>
+     <a href="#obs" data-page="obs"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"/></svg>OB das Versões</a>
+     <span class="side-label">Monitoramento</span>
+     <a href="#metricas" data-page="metricas"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18h18 M8 16v-4 M13 16V5 M18 16V9"/></svg>Métricas</a>
+     <a href="#dispositivos" data-page="dispositivos"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2z M11 18h2"/></svg>Dispositivos</a>
+     <a href="#relatorios" data-page="relatorios"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h6"/></svg>Relatórios</a>
+     <span class="side-label">Sistema</span>
+     <a href="#site" data-page="site"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 13-6l3 3 M20 4v4h-4 M20 13a8 8 0 0 1-13 6l-3-3 M4 20v-4h4"/></svg>Atualizar site</a>
+   </nav>
+   <a class="site-link" href="/"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L10 14m0-9H4v15h15v-6"/></svg>Ver site público</a>
+   <button id="signout" class="site-link" type="button" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/></svg>Sair do painel</button>
+ </aside>
+ <main class="work" id="conteudo" tabindex="-1">
+   <header class="work-bar">
+     <div class="crumb"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>Free Claude Code<span aria-hidden="true">/</span><strong>Administração</strong></div>
+     <a href="/" class="quiet-link mobile-public">Site público</a>
+     <div class="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg><span id="session">Acesso restrito</span></div>
+   </header>
+   <div id="dashboard-notice" class="feedback" role="status" hidden></div>
+   <section id="visao-geral" class="panel">
+     <div class="section-heading overview-head">
+       <div><h1 tabindex="-1">Visão geral</h1><p id="checked-at">Consultando atividade…</p></div>
+       <a href="#nova" class="button primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Nova atualização</a>
+     </div>
+     <section id="summary" aria-label="Indicadores do aplicativo">
+       <a class="metric now" href="#dispositivos" id="open-online" aria-label="Ver dispositivos online" title="Ver dispositivos ativos nos últimos 150 segundos">
+         <span class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Online agora</span>
+         <strong class="metric-value" id="online-count">—</strong><svg class="open-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg>
+       </a>
+       <div class="metric"><span class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>Dispositivos</span><strong class="metric-value" id="total-count">—</strong></div>
+       <div class="metric"><span class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M8 4l9 5"/></svg>Publicadas</span><strong class="metric-value" id="live-count">—</strong></div>
+       <div class="metric"><span class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9v6m5-6v6"/></svg>Inativas</span><strong class="metric-value" id="inactive-count">—</strong></div>
+     </section>
+     <section class="card stack distribution">
+       <div class="section-heading compact"><h2>Dispositivos por OB</h2><a href="#obs" class="quiet-link">Gerenciar versões <span aria-hidden="true">→</span></a></div>
+       <div id="versions">Carregando versões…</div>
+     </section>
+     <section class="card stack" aria-labelledby="recent-title">
+       <div class="section-heading compact"><div><h2 id="recent-title" tabindex="-1">Atividade recente</h2></div><div class="recent-actions"><button type="button" id="select-recent" class="button secondary" hidden>Selecionar</button><a class="quiet-link" href="#atualizacoes">Ver histórico <span aria-hidden="true">→</span></a></div></div>
+       <p id="recent-hold-hint" class="hint muted" hidden>Segure uma publicação com o link excluído ou toque em Selecionar.</p>
+       <div id="recent-selection" hidden><p id="recent-count" class="hint" role="status"></p><div class="form-actions"><button type="button" id="cancel-recent" class="button secondary">Cancelar seleção</button><button type="button" id="review-recent" class="button primary" disabled>Revisar exclusão</button></div></div>
+       <div id="recent-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div>
+     </section>
+   </section>
+   <section id="compilacoes" class="panel" hidden>
+     <div class="section-heading"><div><p class="eyebrow">GitHub App</p><h1 tabindex="-1">Compilações</h1><p class="lede">Gere o APK assinado a partir da main. Ele fica privado até a publicação.</p></div><button type="button" class="button secondary" id="sync-builds"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v5h-5M4 20v-5h5M4 9a8.5 8.5 0 0 1 14-3l2 3M20 15a8.5 8.5 0 0 1-14 3l-2-3"/></svg>Atualizar</button></div>
+     <section class="card stack">
+       <div class="section-heading compact"><h2>Gerar APK</h2><span id="connection" role="status" class="badge neutral">Consultando…</span></div>
+       <p class="hint">O APK assinado fica privado no R2. Após a compilação, libere a OB em <a href="#obs" class="quiet-link">OB das Versões</a> para autorizar instalações.</p>
+       <div class="form-actions"><button type="button" id="generate" class="button primary" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"/></svg>Gerar APK</button></div>
+       <p id="build-status" class="hint" role="status"></p>
+     </section>
+     <section class="card stack"><h2>Fila e arquivos</h2><div id="builds"></div></section>
+   </section>
+   <section class="panel" id="obs" hidden>
+     <div class="section-heading"><div><p class="eyebrow">Acesso ao serviço</p><h1 tabindex="-1">OB das Versões</h1><p class="lede">Libere instalações verificadas aqui. Para oferecer uma atualização, use Distribuição.</p></div><button class="button secondary" id="reload-obs"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v5h-5M4 20v-5h5M4 9a8.5 8.5 0 0 1 14-3l2 3M20 15a8.5 8.5 0 0 1-14 3l-2-3"/></svg>Atualizar</button></div>
+     <div id="ob-list" class="stack" aria-live="polite"></div>
+   </section>
+   <section class="panel" id="metricas" hidden>
+     <div class="section-heading"><div><p class="eyebrow">Uso do aplicativo</p><h1 tabindex="-1">Métricas</h1></div><label>Período (UTC)<select id="period"><option value="7">7 dias</option><option value="30">30 dias</option><option value="90">90 dias</option></select></label></div>
+     <div id="numbers" aria-live="polite"></div>
+   </section>
+   <dialog id="inspector" aria-labelledby="inspect-title"><div class="dialog-content"><div class="section-heading compact"><h2 id="inspect-title"></h2><button class="button secondary" type="button" id="dismiss">Fechar</button></div><div id="inspect-body" class="stack"></div><p role="status" id="inspect-message"></p></div></dialog>
+   <section id="site" class="panel" hidden>
+     <div class="section-heading"><div><p class="eyebrow">GitHub e Cloudflare</p><h1 tabindex="-1">Atualizar site</h1><p class="lede">Atualize o site pela main do FCC Releases. O painel confirma a implantação e aplica as novas migrações do D1.</p></div><button type="button" class="button secondary" id="site-check"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v5h-5M4 20v-5h5M4 9a8.5 8.5 0 0 1 14-3l2 3M20 15a8.5 8.5 0 0 1-14 3l-2-3"/></svg>Verificar status</button></div>
+     <section class="card stack">
+       <div class="section-heading compact"><h2>Versão do painel</h2><span id="site-badge" class="badge neutral">Consultando…</span></div>
+       <div class="pair">
+         <div><span class="muted">Em produção</span><p id="site-current">—</p></div>
+         <div><a class="quiet-link" href="https://github.com/Jonathha/fcc-releases/commits/main/" target="_blank" rel="noopener noreferrer">Ver a main no GitHub</a></div>
+       </div>
+       <div class="section-heading compact"><h2>Banco D1</h2><span id="site-d1" class="hint">—</span></div>
+       <p class="muted">O processo não reexecuta SQL antigo nem apaga tabelas ou dados.</p>
+       <div class="form-actions"><button type="button" class="button primary" id="site-deploy" disabled>Implantar site</button></div>
+       <p id="site-status" class="hint" role="status"></p>
+     </section>
+   </section>
+   <section id="dispositivos" class="panel" hidden>
+     <div class="section-heading"><div><p class="eyebrow">Atividade do app</p><h1 tabindex="-1">Dispositivos</h1><p class="lede">Um ID por dispositivo e perfil Android verificado. A saída do app encerra a presença. Sem aviso de saída, ela expira em 150 segundos.</p></div></div>
+     <section class="card stack">
+       <div class="section-heading compact"><div class="segmented"><button type="button" aria-pressed="true" id="show-all">Todos</button><button type="button" aria-pressed="false" id="show-online">Online</button></div><span id="device-count" class="hint" role="status"></span></div>
+       <div class="pair"><label>Exibir<select id="usage-filter"><option value="usage">Mais utilizados</option><option value="recent">Atividade recente</option><option value="old">Versões antigas</option><option value="banned">Banidos</option><option value="errors">Com erros</option></select></label><label>OB<select id="usage-ob"><option value="">Todas as OBs</option></select></label></div>
+       <div id="device-list"></div>
+       <div class="pager"><button class="button secondary" type="button" id="prev" disabled>Anterior</button><span id="page"></span><button class="button secondary" type="button" id="next" disabled>Próxima</button></div>
+     </section>
+   </section>
+   <section id="relatorios" class="panel" hidden>
+     <div class="section-heading">
+       <div>
+         <p class="eyebrow">Diagnóstico técnico</p>
+         <h1 tabindex="-1">Relatórios</h1>
+         <p class="lede">Relatórios de problemas enviados pelo app com logs de erros e de tela.</p>
+       </div>
+       <button type="button" class="button secondary" id="reload-reports"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v5h-5M4 20v-5h5M4 9a8.5 8.5 0 0 1 14-3l2 3M20 15a8.5 8.5 0 0 1-14 3l-2-3"/></svg>Atualizar</button>
+     </div>
+     <section class="card stack" aria-label="Lista de relatórios">
+       <div class="section-heading compact reports-toolbar">
+         <form id="reports-search-form" class="reports-search" role="search">
+           <label class="reports-search-label" for="reports-search">Buscar relatórios</label>
+           <input id="reports-search" name="q" type="search" maxlength="120" placeholder="Buscar por ID do dispositivo, aparelho, versão, mensagem ou erro">
+           <button type="submit" class="button secondary">Buscar</button>
+         </form>
+         <span id="reports-count" class="hint" role="status"></span>
+       </div>
+       <div id="reports-list" class="stack" aria-live="polite"></div>
+       <button type="button" class="button secondary more-button" id="more-reports" hidden>Carregar relatórios anteriores</button>
+     </section>
+   </section>
+   <section id="atualizacoes" class="panel" hidden>
+     <div class="section-heading"><div><p class="eyebrow">Publicação</p><h1 tabindex="-1">Atualizações</h1><p class="lede">Pausar ou retirar uma atualização mantém a OB liberada.</p></div><a href="#nova" class="button primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>Nova atualização</a></div>
+     <section class="card stack" aria-label="Histórico de publicação"><div class="segmented" aria-label="Filtrar atualizações" id="filters"><button type="button" aria-pressed="true" data-filter="all">Todas</button><button type="button" data-filter="published" aria-pressed="false">Publicadas</button><button type="button" data-filter="removed" aria-pressed="false">Inativas</button></div><div id="all-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div><button type="button" class="button secondary more-button" id="more-releases" hidden>Carregar atualizações anteriores</button></section>
+   </section>
+   <section id="nova" class="panel" hidden>
+     <div class="section-heading"><div><a href="#visao-geral" class="quiet-link">Voltar para o painel</a><h1 tabindex="-1">Nova atualização por APK</h1><p class="lede">Selecione uma OB ativa e o público da atualização.</p></div></div>
+     <form class="stack" id="draft-form">
+       <section class="card stack" aria-labelledby="apk-title"><h2 id="apk-title">Arquivo da atualização</h2>
+         <label>OB liberada<select id="source" required><option value="">Selecione uma OB</option></select></label>
+         <p class="hint" id="source-help">Se a versão não aparece, confira o estado em <a href="#obs" class="quiet-link">OB das Versões</a>.</p>
+         <label id="delivery-label" hidden>Arquivo<select id="delivery"><option value="hosted">APK privado no R2</option><option value="manual">Link externo</option></select></label>
+         <div class="stack" id="external" hidden>
+         <label>Link direto do APK<input name="url" id="apk-url" type="text" inputmode="url" required maxlength="2048" autocomplete="url" placeholder="https://arquivos.exemplo.com/free-claude-code.apk" aria-describedby="apk-link-help"></label>
+         <p id="apk-link-help" class="hint">Use um link HTTPS direto para o mesmo APK assinado. O arquivo deve ter o SHA-256 da OB selecionada.</p>
+         </div>
+         <label>Quem recebe a atualização<select name="scope"><option value="0">Todas as versões anteriores</option><option value="1">Apenas a versão atual</option><option value="3">Versão atual e duas anteriores</option></select></label>
+         <p class="hint" id="scope-help">Os grupos restritos usam o código e o hash das versões publicadas anteriores ao novo APK. Exigem uma instalação verificada.</p>
+       </section>
+       <section class="card stack" aria-labelledby="details-title"><h2 id="details-title">Detalhes da oferta</h2>
+         <label>Título<input name="title" required maxlength="100" placeholder="Ex.: Melhorias e correções"></label>
+         <label>Melhorias<textarea name="notes" maxlength="2000" rows="4" placeholder="Descreva o que mudou"></textarea></label>
+       </section>
+       <div class="form-actions"><a href="#visao-geral" class="button secondary">Cancelar</a><button type="submit" class="button primary" id="save-draft" disabled>Publicar</button></div>
+       <p id="draft-error" class="feedback error" role="alert" hidden></p>
+     </form>
+   </section>
+ </main>
+</div>
+<dialog id="build-dialog" aria-labelledby="build-title">
+  <form id="build-form" class="dialog-content stack">
+    <h2 id="build-title">Configurar compilação</h2>
+    <label>Definir versão<select name="versionMode" id="build-mode"><option value="auto">Automática</option><option value="manual">Personalizada</option></select></label>
+    <p id="build-auto" class="hint"></p>
+    <div id="build-manual" class="pair" hidden>
+      <label>Versão visível<input name="versionName" maxlength="50" placeholder="Ex.: 2.5" required disabled></label>
+      <label>Código Android<input name="versionCode" type="number" min="2" max="999999999" step="1" inputmode="numeric" aria-describedby="build-code-help" required disabled></label>
+      <p id="build-code-help" class="hint"></p>
+    </div>
+    <label>Nome da OB (opcional)<input name="ob" maxlength="50" placeholder="Ex.: Aurora"></label>
+    <p class="hint">A nova OB aguardará liberação. O APK ficará privado.</p>
+    <div class="form-actions"><button type="button" class="button secondary" id="build-cancel">Cancelar</button><button type="submit" class="button primary" id="build-submit">Iniciar compilação</button></div>
+    <p id="build-form-status" role="status" class="hint" hidden></p>
+  </form>
+</dialog>
+<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog" class="dialog-content"><h2 id="confirm-title"></h2><p id="confirm-text" class="muted"></p><div id="confirm-preview"></div><div class="form-actions"><button type="submit" value="cancel" class="button secondary" autofocus>Cancelar</button><button type="submit" value="accept" class="button primary" id="confirm-yes">Confirmar</button></div></form></dialog>
+<dialog id="report-logs-dialog" aria-labelledby="report-logs-title">
+  <div class="dialog-content report-dialog">
+    <div class="section-heading compact">
+      <div>
+        <h2 id="report-logs-title"></h2>
+        <p id="report-logs-meta" class="hint"></p>
+      </div>
+      <button class="button secondary" type="button" id="report-logs-close">Fechar</button>
+    </div>
+    <p id="report-logs-message" class="report-dialog-message" hidden></p>
+    <div class="section-heading compact report-logs-controls">
+      <div class="segmented" role="tablist" aria-label="Tipo de log">
+        <button type="button" id="report-log-errors" aria-pressed="true">Erros</button>
+        <button type="button" id="report-log-screen" aria-pressed="false">Tela</button>
+      </div>
+      <div class="row-actions">
+        <button type="button" class="button secondary" id="report-logs-copy">Copiar tudo</button>
+        <button type="button" class="button primary" id="report-logs-download">Baixar logs</button>
+      </div>
+    </div>
+    <div class="section-heading compact">
+      <span id="report-logs-stats" class="hint"></span>
+      <span id="report-logs-status" class="hint" role="status"></span>
+    </div>
+    <div id="report-log-viewport" class="report-log-viewport" tabindex="0" aria-label="Conteúdo do log">
+      <div id="report-log-top-spacer" aria-hidden="true"></div>
+      <div id="report-log-lines" class="report-log-lines"></div>
+      <div id="report-log-bottom-spacer" aria-hidden="true"></div>
+    </div>
+  </div>
+</dialog>
+</body>
+</html>

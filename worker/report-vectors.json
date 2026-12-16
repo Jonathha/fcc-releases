@@ -1,0 +1,51 @@
+{
+  "graphemes": [
+    { "text": "", "count": 0 },
+    { "text": "abc", "count": 3 },
+    { "text": "café", "count": 4 },
+    { "text": "cafe\u0301", "count": 4 },
+    { "text": "e\u0301\u0327", "count": 1 },
+    { "text": "Ti\u1ebfng Vi\u1ec7t", "count": 10 },
+    { "text": "\ud55c\uad6d\uc5b4", "count": 3 },
+    { "text": "\u1100\u1161\u11a8", "count": 1 },
+    { "text": "\u0928\u092e\u0938\u094d\u0924\u0947", "count": 3 },
+    { "text": "\u0645\u0631\u062d\u0628\u0627", "count": 5 },
+    { "text": "\u65e5\u672c\u8a9e", "count": 3 },
+    { "text": "line1\r\nline2", "count": 11 },
+    { "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66", "count": 1 },
+    { "text": "\ud83d\udc4b\ud83c\udffd", "count": 1 },
+    { "text": "\ud83c\udde7\ud83c\uddf7", "count": 1 },
+    { "text": "\ud83c\udde7\ud83c\uddf7\ud83c\uddfa\ud83c\uddf8", "count": 2 },
+    { "text": "1\ufe0f\u20e3", "count": 1 },
+    { "text": "#\ufe0f\u20e3", "count": 1 },
+    { "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f", "count": 1 }
+  ],
+  "emojiChecks": [
+    { "text": "", "hasEmoji": false },
+    { "text": "Falha ao abrir sessão (código 500) em São Paulo.", "hasEmoji": false },
+    { "text": "Números 0123456789 # * e símbolos © ® ™ • → ✓ — ℹ ↩", "hasEmoji": false },
+    { "text": "Tiếng Việt 日本語 한국어 العربية Кириллица Ελληνικά", "hasEmoji": false },
+    { "text": "a\u0301e\u0302o\u0303c\u0327", "hasEmoji": false },
+    { "text": "Erro na linha 42: NullPointerException", "hasEmoji": false },
+    { "text": "App fechou \ud83d\ude00", "hasEmoji": true },
+    { "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66", "hasEmoji": true },
+    { "text": "\ud83d\udc4b\ud83c\udffd", "hasEmoji": true },
+    { "text": "Brasil \ud83c\udde7\ud83c\uddf7", "hasEmoji": true },
+    { "text": "Op\u00e7\u00e3o 1\ufe0f\u20e3", "hasEmoji": true },
+    { "text": "Tag #\ufe0f\u20e3", "hasEmoji": true },
+    { "text": "Keycap *\u20e3", "hasEmoji": true },
+    { "text": "Cora\u00e7\u00e3o \u2764\ufe0f", "hasEmoji": true },
+    { "text": "Cora\u00e7\u00e3o \u2764", "hasEmoji": true },
+    { "text": "Marca \u00a9\ufe0f", "hasEmoji": true },
+    { "text": "Sorriso \u263a\ufe0f", "hasEmoji": true },
+    { "text": "Monitor \ud83d\udda5", "hasEmoji": true },
+    { "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f", "hasEmoji": true },
+    { "text": "Meio \ud83c\udde7", "hasEmoji": true },
+    { "text": "Tom \ud83c\udffd", "hasEmoji": true }
+  ],
+  "brtDays": [
+    { "utc": "2026-12-16T02:59:59.000Z", "day": "2026-12-15", "secondsUntilMidnight": 1 },
+    { "utc": "2026-12-16T03:00:00.000Z", "day": "2026-12-16", "secondsUntilMidnight": 86400 },
+    { "utc": "2026-12-16T15:30:15.000Z", "day": "2026-12-16", "secondsUntilMidnight": 41385 }
+  ]
+}
