@@ -1,0 +1,72 @@
+[
+  {
+    "name": "empty",
+    "text": "",
+    "count": 0
+  },
+  {
+    "name": "ascii",
+    "text": "abc",
+    "count": 3
+  },
+  {
+    "name": "combining",
+    "text": "é",
+    "count": 1
+  },
+  {
+    "name": "precomposed",
+    "text": "é",
+    "count": 1
+  },
+  {
+    "name": "keycap-accent",
+    "text": "1⃣́",
+    "count": 1
+  },
+  {
+    "name": "flag",
+    "text": "🇧🇷",
+    "count": 1
+  },
+  {
+    "name": "flag-pair",
+    "text": "🇧🇷🇵🇹",
+    "count": 2
+  },
+  {
+    "name": "skin",
+    "text": "👍🏽",
+    "count": 1
+  },
+  {
+    "name": "zwj-family",
+    "text": "👨‍👩‍👧‍👦",
+    "count": 1
+  },
+  {
+    "name": "crlf",
+    "text": "\r\n",
+    "count": 1
+  },
+  {
+    "name": "hangul",
+    "text": "각",
+    "count": 1
+  },
+  {
+    "name": "devanagari",
+    "text": "क्‍ष",
+    "count": 1
+  },
+  {
+    "name": "emoji-with-text",
+    "text": "Olá 😀!",
+    "count": 6
+  },
+  {
+    "name": "zwj-with-accent-after",
+    "text": "👩‍́👩",
+    "count": 2
+  }
+]

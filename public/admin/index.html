@@ -7,8 +7,8 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
-<link rel="stylesheet" href="/console.css?v=8">
-<script type="module" src="/admin.js?v=console12"></script>
+<link rel="stylesheet" href="/console.css?v=9">
+<script type="module" src="/admin.js?v=console13"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -27,6 +27,7 @@
      <span class="side-label">Monitoramento</span>
      <a href="#metricas" data-page="metricas"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18h18 M8 16v-4 M13 16V5 M18 16V9"/></svg>Métricas</a>
      <a href="#dispositivos" data-page="dispositivos"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2z M11 18h2"/></svg>Dispositivos</a>
+     <a href="#relatorios" data-page="relatorios"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h6"/></svg>Relatórios</a>
      <span class="side-label">Sistema</span>
      <a href="#site" data-page="site"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 13-6l3 3 M20 4v4h-4 M20 13a8 8 0 0 1-13 6l-3-3 M4 20v-4h4"/></svg>Atualizar site</a>
    </nav>
@@ -107,6 +108,15 @@
        <div class="pager"><button class="button secondary" type="button" id="prev" disabled>Anterior</button><span id="page"></span><button class="button secondary" type="button" id="next" disabled>Próxima</button></div>
      </section>
    </section>
+   <section id="relatorios" class="panel" hidden>
+     <div class="section-heading"><div><h1 tabindex="-1">Relatórios</h1><p class="lede">Relatórios de problemas recebidos do aplicativo.</p></div><button type="button" class="button secondary" id="reload-reports">Atualizar</button></div>
+     <section class="card stack" aria-label="Buscar relatórios">
+       <form id="reports-search-form" class="stack" role="search"><label>Buscar por dispositivo ou erro<input id="reports-search" type="search" maxlength="120"></label><div class="form-actions"><button type="submit" class="button secondary">Buscar</button></div></form>
+       <p id="reports-count" class="hint" role="status"></p>
+     </section>
+     <div id="reports-list" class="stack" aria-live="polite"></div>
+     <button id="more-reports" type="button" class="button secondary" hidden>Carregar relatórios anteriores</button>
+   </section>
    <section id="atualizacoes" class="panel" hidden>
      <div class="section-heading"><div><p class="eyebrow">Publicação</p><h1 tabindex="-1">Atualizações</h1><p class="lede">Pausar ou retirar uma atualização mantém a OB liberada.</p></div><a href="#nova" class="button primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>Nova atualização</a></div>
      <section class="card stack" aria-label="Histórico de publicação"><div class="segmented" aria-label="Filtrar atualizações" id="filters"><button type="button" aria-pressed="true" data-filter="all">Todas</button><button type="button" data-filter="published" aria-pressed="false">Publicadas</button><button type="button" data-filter="removed" aria-pressed="false">Inativas</button></div><div id="all-list" aria-busy="true"><p class="muted">Carregando atualizações…</p></div><button type="button" class="button secondary more-button" id="more-releases" hidden>Carregar atualizações anteriores</button></section>
@@ -152,5 +162,14 @@
   </form>
 </dialog>
 <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog" class="dialog-content"><h2 id="confirm-title"></h2><p id="confirm-text" class="muted"></p><div id="confirm-preview"></div><div class="form-actions"><button type="submit" value="cancel" class="button secondary" autofocus>Cancelar</button><button type="submit" value="accept" class="button primary" id="confirm-yes">Confirmar</button></div></form></dialog>
+<dialog id="report-logs-dialog" aria-labelledby="report-logs-title">
+  <div class="dialog-content report-dialog">
+    <div class="section-heading compact"><h2 id="report-logs-title"></h2><button id="report-logs-close" type="button" class="button secondary">Fechar</button></div>
+    <p id="report-logs-meta" class="hint"></p>
+    <div class="row-actions"><div class="segmented" aria-label="Tipo de logs"><button type="button" id="report-log-errors" aria-pressed="true">Erros</button><button type="button" id="report-log-screen" aria-pressed="false">Tela</button></div><button type="button" class="button secondary" id="report-logs-copy" disabled>Copiar tudo</button><button type="button" class="button primary" id="report-logs-download" disabled>Baixar logs</button></div>
+    <p class="hint" id="report-logs-stats"></p><p class="hint" id="report-logs-status" role="status"></p>
+    <div class="report-log-viewport" id="report-log-viewport" tabindex="0" aria-label="Conteúdo do log"></div>
+  </div>
+</dialog>
 </body>
 </html>

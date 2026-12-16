@@ -277,3 +277,15 @@ h2{font-size:1.17rem;letter-spacing:-.03em}
   .side-nav a{font-size:.78rem;gap:.32rem;padding:.3rem}
   .ob-entry .section-heading:first-child{align-items:flex-start;flex-direction:column}
 }
+/* Reports: append actual rows, never estimate row heights or replace visible rows while scrolling. */
+.report-entry{min-width:0;overflow-wrap:anywhere}
+.report-break,.report-message{white-space:pre-wrap;overflow-wrap:anywhere}
+#report-logs-dialog{width:min(60rem,calc(100% - 2rem));max-width:100%;max-height:calc(100dvh - 2rem);overflow:hidden;box-sizing:border-box;padding:0}
+#report-logs-dialog .report-dialog{display:flex;flex-direction:column;max-height:calc(100dvh - 2rem - 2px);min-height:0;box-sizing:border-box;gap:.75rem}
+#report-logs-meta{overflow-wrap:anywhere}
+.report-log-viewport{overflow:auto;min-height:0;flex:1 1 60dvh;max-height:60dvh;border:1px solid var(--line);border-radius:8px;padding:.5rem;overscroll-behavior:contain}
+.report-log-line{display:grid;grid-template-columns:minmax(2.5rem,max-content) minmax(0,1fr);gap:.65rem;align-items:start;padding:.15rem .3rem;font: .82rem/1.45 monospace}
+.report-log-num{color:var(--muted);text-align:right;user-select:none}
+.report-log-text{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.report-log-sentinel{height:1px}
+@media(max-width:600px){#report-logs-dialog{width:calc(100% - .7rem);max-height:calc(100dvh - .7rem)}#report-logs-dialog .report-dialog{max-height:calc(100dvh - .7rem - 2px);padding:.75rem}.report-log-line{grid-template-columns:2.2rem minmax(0,1fr);gap:.4rem}}

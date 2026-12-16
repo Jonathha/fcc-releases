@@ -1,5 +1,5 @@
 export class HttpError extends Error {
-  constructor(status, message, retryAfter) { super(message); this.status = status; this.retryAfter = retryAfter; }
+  constructor(status, message, retryAfter, code) { super(message); this.status = status; this.retryAfter = retryAfter; this.code = code; }
 }
 
 export const assert = (condition, status, message) => {

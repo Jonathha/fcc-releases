@@ -8,6 +8,8 @@ import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./passw
 import {HttpError,apkInput,assert,base64url,boundedBody,enc,queryInt,sameOrigin,verifyPublishedApk,verifySecret} from "./policy.mjs";
 import {verifiedBuild} from "./build-proof.mjs";
 import {adminList,approvedBuilds,directBuildRef,previewApk,previewDirectApk,publicList,publicUpdate,purgeReleases,publishApk,publishManualApk,publishDirectApk,readPublishedApk,retract,saveBuiltApk} from "./store.mjs";
+import {downloadReportLogs,getReport,listReports,submitProblemReport} from "./reports.mjs";
+import {MAX_REPORT_BYTES} from "./report-validation.mjs";
 
 const RESPONSE_HEADERS={
   "X-Content-Type-Options":"nosniff",
@@ -165,11 +167,32 @@ export function makeHandler(fetcher=fetch) {
           sameOrigin(req);
           return json(await retract(env.DB,queryInt(deleteMatch[1],1),email,env.APK_STORE));
         }
+        if(p==="/api/admin/reports"){
+          if(m!=="GET")throw method();
+          return json(await listReports(env.DB,u.searchParams));
+        }
+        const reportDownload=/^\/api\/admin\/reports\/([0-9]+)\/download$/.exec(p);
+        if(reportDownload){
+          if(m!=="GET")throw method();
+          const {filename,content,contentType}=await downloadReportLogs(env.DB,queryInt(reportDownload[1],1),u.searchParams.get("type"));
+          return new Response(content,{status:200,headers:{...RESPONSE_HEADERS,"Content-Type":contentType,"Content-Disposition":`attachment; filename="${filename}"`,"Cache-Control":"private, no-store"}});
+        }
+        const reportDetail=/^\/api\/admin\/reports\/([0-9]+)$/.exec(p);
+        if(reportDetail){
+          if(m!=="GET")throw method();
+          return json(await getReport(env.DB,queryInt(reportDetail[1],1)));
+        }
         if(p.startsWith("/api/")||p==="/api/admin")throw missing();
       }
       if(p==="/api/v1/presence" && m==="POST"){
         await enforcePublicLimit(req,env);
         return json(await heartbeat(env,await boundedBody(req,36000),fetcher));
+      }
+      if(p==="/api/v1/reports"){
+        if(m!=="POST")throw method();
+        await enforcePublicLimit(req,env);
+        const result=await submitProblemReport(env,await boundedBody(req,MAX_REPORT_BYTES),fetcher);
+        return json(result,result.duplicate?200:201);
       }
       const part=/^\/api\/internal\/apk\/part\/([0-7])$/.exec(p);
       if(part && m==="PUT"){
@@ -241,7 +264,7 @@ export function makeHandler(fetcher=fetch) {
         console.warn(code);
         return json({error:code},code==="P_SERVER"?503:403);
       }
-      if(e instanceof HttpError)return json({error:e.message},e.status,e.status===429?{"Retry-After":String(e.retryAfter??60)}:{});
+      if(e instanceof HttpError)return json({error:e.message,...(e.code?{code:e.code}:{})},e.status,e.status===429?{"Retry-After":String(e.retryAfter??60)}:{});
       // No provider responses, credentials, SQL, or request details in errors/logs.
       return json({error:"Serviço temporariamente indisponível."},503);
     }

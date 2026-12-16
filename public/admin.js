@@ -1,4 +1,5 @@
 import { api, el, stamp, updateBadge } from '/common.js';
+import {initReports} from '/reports-view.js';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#draft-form');
@@ -859,10 +860,12 @@ $('#site-deploy').addEventListener('click', async () => {
     $('#site-check').disabled = false;
   }
 });
+const reports=initReports({api,el,goToLogin});
 function refresh(initial = false) {
   if (!state.authorized || document.hidden) return;
   if (!inspector.open && (!$('#dispositivos').hidden || !$('#visao-geral').hidden)) presence();
   if(!$('#obs').hidden && !dialog.open && !inspector.open && (initial || !$('#ob-list details[open]'))) loadObs(!initial);
+  if(initial && !$('#relatorios').hidden && !$('#report-logs-dialog').open) reports.load();
   if(initial && !$('#metricas').hidden) loadMetrics();
   if ((!$('#compilacoes').hidden && (initial || watching)) || (initial && !$('#nova').hidden)) loadBuilds();
   if (!$('#site').hidden && (initial || siteData?.deploy?.state === 'waiting')) loadSite();

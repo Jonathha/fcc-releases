@@ -116,7 +116,7 @@ async function attest(chain,env,fetcher,identity,code) {
 }
 
 const valid = (message,signature,key) => verify("sha256",Buffer.from(message),key,Buffer.from(signature,"base64"));
-export async function heartbeat(env,body,fetcher) {
+export async function verifyDeviceRequest(env,body,fetcher,buildMessage) {
   const id=safeHash(body.id), code=int(body.code,1), hash=safeHash(body.hash);
   const now=Date.now(), stamp=body.time;
   assert(Number.isSafeInteger(stamp)&&Math.abs(now-stamp)<120000,400,"Relógio fora de sincronia.");
@@ -126,10 +126,9 @@ export async function heartbeat(env,body,fetcher) {
   assert(state!=="banned" && state!=="blocked",451,"Acesso bloqueado.");
   assert(state!=="pending",423,"OB aguardando liberação.");
   assert(state!=="suspended",423,"OB suspensa.");
-  const message=body.report===undefined?"fcc-presence-v1:"+identity+":"+stamp:
-    "fcc-presence-v2:"+identity+":"+stamp+":"+await digest(enc.encode(body.report));
+  const message=await buildMessage(identity,stamp);
   let key=row?.public_key, expires=row?.expires;
-  if(!row || row.code!==code || row.hash!==hash || expires<=now || !valid(message,body.signature,key)){
+  if(!row || row.code!==code || row.hash!==hash || expires<=now || typeof body.signature!=="string" || !valid(message,body.signature,key)){
     assert(body.chain,428,"Atestado necessário.");
     assert(/^[0-9a-f]{64}$/.test(env.APK_CERT_SHA256),503,"P_SERVER");
     const known=await env.DB.prepare(`SELECT 1 FROM built_apks WHERE version_code=? AND sha256=? AND signer_sha256=?
@@ -146,6 +145,12 @@ export async function heartbeat(env,body,fetcher) {
     }
     assert(typeof body.signature==="string" && valid(message,body.signature,key),403,"P_SIG");
   }
+  return {id,code,hash,now,stamp,state,key,expires};
+}
+export async function heartbeat(env,body,fetcher) {
+  const {id,code,hash,now,stamp,state,key,expires}=await verifyDeviceRequest(env,body,fetcher,async(identity,stamp)=>
+    body.report===undefined?"fcc-presence-v1:"+identity+":"+stamp:
+      "fcc-presence-v2:"+identity+":"+stamp+":"+await digest(enc.encode(body.report)));
   let info={},logs=[];
   if(body.report!==undefined){
     assert(typeof body.report==="string" && body.report.length<=6000,400,"Relatório inválido.");
