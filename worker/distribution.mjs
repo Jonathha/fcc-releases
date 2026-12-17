@@ -61,6 +61,8 @@ const nextVersionCode=async db=>(await db.prepare("SELECT "+nextCode+" code").fi
 
 export async function dispatch(env, body, fetcher) {
   const mode=body.versionMode, method=body.method??"r2",db=env.DB;
+  assert(body.runTests===undefined || typeof body.runTests==="boolean",400,"Opção de testes inválida.");
+  const runTests=body.runTests===true?"true":"false";
   assert(mode===undefined || mode==="auto" || mode==="manual",400,"Modo de versão inválido.");
   assert(method==="r2",400,"Novas compilações são enviadas apenas ao R2. Atualize o painel.");
   const next=await nextVersionCode(db);
@@ -81,7 +83,7 @@ export async function dispatch(env, body, fetcher) {
   let result;
   try { result = await fetcher(repo+"/actions/workflows/git-runtime.yml/dispatches",{
     method:"POST",headers:headers(token),redirect:"error",
-    body:JSON.stringify({ref:"main",inputs:{build_release:"true",release_version_code:String(code),release_version_name:name,delivery:method,run_updater_tests:"true"}})});
+    body:JSON.stringify({ref:"main",inputs:{build_release:"true",release_version_code:String(code),release_version_name:name,delivery:method,run_tests:runTests,run_updater_tests:runTests}})});
   } catch {
     await db.prepare("UPDATE build_events SET status='unknown' WHERE code=? AND status='queued'").bind(code).all();
     throw new HttpError(502,"Envio sem confirmação. Consulte a execução antes de gerar outro APK.");

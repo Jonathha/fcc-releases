@@ -8,7 +8,7 @@
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
 <link rel="stylesheet" href="/console.css?v=9">
-<script type="module" src="/admin.js?v=console14"></script>
+<script type="module" src="/admin.js?v=console15"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -157,6 +157,12 @@
       <p id="build-code-help" class="hint"></p>
     </div>
     <label>Nome da OB (opcional)<input name="ob" maxlength="50" placeholder="Ex.: Aurora"></label>
+    <fieldset id="build-tests" class="stack" aria-describedby="build-tests-help">
+      <legend>Testes antes da compilação</legend>
+      <label><input type="radio" name="buildTests" value="off" checked> Testes desativados</label>
+      <label><input type="radio" name="buildTests" value="on"> Executar testes</label>
+      <p id="build-tests-help" class="hint">Com testes, o GitHub valida o app no emulador e roda os testes do atualizador. A verificação da assinatura do APK oficial sempre roda.</p>
+    </fieldset>
     <p class="hint">A nova OB aguardará liberação. O APK ficará privado.</p>
     <div class="form-actions"><button type="button" class="button secondary" id="build-cancel">Cancelar</button><button type="submit" class="button primary" id="build-submit">Iniciar compilação</button></div>
     <p id="build-form-status" role="status" class="hint" hidden></p>

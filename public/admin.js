@@ -565,6 +565,7 @@ function syncBuildForm() {
   $('#generate').disabled = !buildConnected || !nextBuildCode || generating;
   $('#build-submit').disabled = $('#generate').disabled;
   $('#build-cancel').disabled = generating;
+  $('#build-tests').disabled = generating;
 }
 function buildFormStatus(message) {
   $('#build-form-status').textContent = message;
@@ -647,7 +648,7 @@ buildForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (generating || !state.authorized || !buildDialog.open || $('#build-submit').disabled) return;
   const data = new FormData(buildForm);
-  const body = {versionMode:data.get('versionMode'),method:'r2'};
+  const body = {versionMode:data.get('versionMode'),method:'r2',runTests:data.get('buildTests')==='on'};
   const ob = data.get('ob').trim();
   if (ob) body.ob = ob;
   if (body.versionMode === 'manual') {
