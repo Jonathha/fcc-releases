@@ -8,7 +8,7 @@ import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./passw
 import {HttpError,apkInput,assert,base64url,boundedBody,enc,queryInt,sameOrigin,verifyPublishedApk,verifySecret} from "./policy.mjs";
 import {verifiedBuild} from "./build-proof.mjs";
 import {adminList,approvedBuilds,directBuildRef,previewApk,previewDirectApk,publicList,publicUpdate,purgeReleases,publishApk,publishManualApk,publishDirectApk,readPublishedApk,retract,saveBuiltApk} from "./store.mjs";
-import {downloadReportLogs,getReport,listReports,submitProblemReport} from "./reports.mjs";
+import {deleteReport,downloadReportLogs,getReport,listReports,submitProblemReport} from "./reports.mjs";
 import {MAX_REPORT_BYTES} from "./report-validation.mjs";
 
 const RESPONSE_HEADERS={
@@ -179,8 +179,13 @@ export function makeHandler(fetcher=fetch) {
         }
         const reportDetail=/^\/api\/admin\/reports\/([0-9]+)$/.exec(p);
         if(reportDetail){
+          const id=queryInt(reportDetail[1],1);
+          if(m==="DELETE"){
+            sameOrigin(req);
+            return json(await deleteReport(env.DB,id));
+          }
           if(m!=="GET")throw method();
-          return json(await getReport(env.DB,queryInt(reportDetail[1],1)));
+          return json(await getReport(env.DB,id));
         }
         if(p.startsWith("/api/")||p==="/api/admin")throw missing();
       }

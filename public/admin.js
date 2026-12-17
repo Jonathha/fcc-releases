@@ -1,5 +1,5 @@
 import { api, el, stamp, updateBadge } from '/common.js';
-import {initReports} from '/reports-view.js';
+import {initReports} from '/reports-view.js?v=2';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#draft-form');
@@ -860,7 +860,7 @@ $('#site-deploy').addEventListener('click', async () => {
     $('#site-check').disabled = false;
   }
 });
-const reports=initReports({api,el,goToLogin});
+const reports=initReports({api,el,goToLogin,confirmPublish});
 function refresh(initial = false) {
   if (!state.authorized || document.hidden) return;
   if (!inspector.open && (!$('#dispositivos').hidden || !$('#visao-geral').hidden)) presence();

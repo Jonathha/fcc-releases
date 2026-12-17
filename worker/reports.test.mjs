@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {generateKeyPairSync,sign,randomUUID} from 'node:crypto';
 import {validateMessage,validateErrorLogs,validateScreenLogs,countGraphemes,brtDay,secondsUntilBrtMidnight,reportPayloadHash} from './report-validation.mjs';
-import {submitProblemReport,listReports,getReport,downloadReportLogs} from './reports.mjs';
+import {submitProblemReport,deleteReport,listReports,getReport,downloadReportLogs} from './reports.mjs';
 const vectors=JSON.parse(readFileSync(new URL('./report-vectors.json',import.meta.url),'utf8'));
 for(const v of vectors)test(`graphemes ${v.name}`,()=>assert.equal(countGraphemes(v.text),v.count));
 test('message optional and boundary, emojis and invalid Unicode',()=>{
@@ -23,7 +23,7 @@ test('error log limits simultaneously (UTF-16 and CRLF)',()=>{
  assert.equal(validateScreenLogs('🙂'.repeat(10001)).chars,20002);
 });
 function fixture(){
- const sql=new DatabaseSync(':memory:');for(const name of ["0004_problem_reports.sql","0005_problem_reports_request.sql","0006_problem_reports_device_day.sql","0007_problem_reports_recent.sql"]) sql.exec(readFileSync(new URL('../migrations/site/'+name,import.meta.url),'utf8'));
+ const sql=new DatabaseSync(':memory:');for(const name of ["0004_problem_reports.sql","0005_problem_reports_request.sql","0006_problem_reports_device_day.sql","0007_problem_reports_recent.sql","0008_problem_reports_deleted_at.sql"]) sql.exec(readFileSync(new URL('../migrations/site/'+name,import.meta.url),'utf8'));
  sql.exec('CREATE TABLE devices(id TEXT PRIMARY KEY,code INTEGER,hash TEXT,public_key TEXT,expires INTEGER); CREATE TABLE profiles(id TEXT,banned INTEGER); CREATE TABLE ob_policy(code INTEGER,hash TEXT,state TEXT);');
  const db={prepare(query){const s=sql.prepare(query);return {bind(...args){return {async first(){return s.get(...args)??null;},async all(){return {results:s.all(...args)};}};}};},async batch(statements){return Promise.all(statements.map(s=>s.all()));}};
  const hash='a'.repeat(64),code=42;const key=generateKeyPairSync('ec',{namedCurve:'prime256v1'});const pub=key.publicKey.export({type:'spki',format:'pem'});
@@ -54,4 +54,26 @@ test('invalid structure, required log fields, signed integrity and banned device
 });
 test('summaries only, keyset pagination, search, exact log bytes and formats',async()=>{
  const f=fixture(),errorLogs=JSON.stringify({entries:[{message:'<img src=x onerror=alert(1)> erro'}]},null,2)+'\n',screenLogs='first\r\n\nlast😀\r';const a=await f.submit(await f.body({errorLogs,screenLogs,message:'<script>alert(1)</script>'}));await f.submit(await f.body());const p=await listReports(f.db,new URLSearchParams('limit=1'));assert.equal(p.reports.length,1);assert.ok(p.nextBefore);const p2=await listReports(f.db,new URLSearchParams({limit:'1',before:p.nextBefore}));assert.equal(p2.reports[0].id,a.id);assert.ok(!('errorLogs' in p2.reports[0]));assert.ok(!('screenLogs' in p2.reports[0]));assert.equal((await listReports(f.db,new URLSearchParams('q=onerror'))).totalCount,1);assert.equal((await listReports(f.db,new URLSearchParams('q=%25'))).totalCount,0);assert.ok(!('errorLogs' in await getReport(f.db,a.id)));const e=await downloadReportLogs(f.db,a.id,'errors'),s=await downloadReportLogs(f.db,a.id,'screen');assert.equal(e.content,errorLogs);assert.match(e.filename,/\.json$/);assert.match(e.contentType,/application\/json/);assert.equal(s.content,screenLogs);assert.match(s.filename,/\.txt$/);await assert.rejects(downloadReportLogs(f.db,a.id,'invalid'),{status:400});
+});
+
+test('deletion erases report content, hides it, and preserves quota and retry receipt',async()=>{
+ const f=fixture();
+ const b=await f.body({message:'relatorio para apagar'});
+ const first=await f.submit(b);
+ await f.submit(await f.body());
+ await f.submit(await f.body());
+ assert.deepEqual(await deleteReport(f.db,first.id),{deleted:true,id:first.id});
+ assert.deepEqual(await deleteReport(f.db,first.id),{deleted:true,id:first.id});
+ assert.equal((await listReports(f.db)).totalCount,2);
+ assert.equal((await listReports(f.db,new URLSearchParams('q=apagar'))).totalCount,0);
+ await assert.rejects(getReport(f.db,first.id),{status:404});
+ for(const type of ['errors','screen'])await assert.rejects(downloadReportLogs(f.db,first.id,type),{status:404});
+ const kept=f.sql.prepare('SELECT message,error_logs,screen_logs,manufacturer,deleted_at FROM problem_reports WHERE id=?').get(first.id);
+ assert.deepEqual([kept.message,kept.error_logs,kept.screen_logs,kept.manufacturer],['','','','']);
+ assert.ok(kept.deleted_at>0);
+ const retry=await f.submit(b);
+ assert.equal(retry.id,first.id);assert.equal(retry.duplicate,true);
+ await assert.rejects(f.submit(await f.body()),{status:429});
+ assert.equal((await listReports(f.db)).totalCount,2);
+ await assert.rejects(deleteReport(f.db,9999),{status:404});
 });

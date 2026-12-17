@@ -1,6 +1,6 @@
 // Reports are text only. Keep a single complete response for the selected log;
 // incremental rendering does not participate in copying or downloading.
-export function initReports({api,el,goToLogin}) {
+export function initReports({api,el,goToLogin,confirmPublish}) {
   const $=s=>document.querySelector(s), list=$('#reports-list'), more=$('#more-reports'), reload=$('#reload-reports');
   const dialog=$('#report-logs-dialog'),viewport=$('#report-log-viewport'),stats=$('#report-logs-stats'),status=$('#report-logs-status');
   const errors=$('#report-log-errors'),screen=$('#report-log-screen'),copy=$('#report-logs-copy'),download=$('#report-logs-download');
@@ -15,8 +15,26 @@ export function initReports({api,el,goToLogin}) {
     if(row.message)card.append(el('p',row.message,'report-message'));
     if(row.errorSummary)card.append(el('p',row.errorSummary,'report-message'));
     card.append(el('p',`Erros: ${row.errorLines} linhas / ${row.errorChars} caracteres · Tela: ${row.screenLines} linhas / ${row.screenChars} caracteres`,'hint'));
-    const open=el('button','Abrir logs','button secondary');open.type='button';open.addEventListener('click',()=>openReport(row.id));card.append(open);
+    const actions=el('div','','row-actions');
+    const open=el('button','Abrir logs','button secondary');open.type='button';open.addEventListener('click',()=>openReport(row.id));
+    const remove=el('button','Apagar relatório','button secondary');remove.type='button';
+    remove.addEventListener('click',()=>removeReport(row.id,remove));
+    actions.append(open,remove);card.append(actions);
     return card;
+  }
+  async function removeReport(id,button){
+    const feedback=$('#report-action-status');
+    if(button.disabled)return;
+    button.disabled=true;
+    try{
+      if(!await confirmPublish({title:'Apagar relatório?',message:'A mensagem e os logs serão apagados. Não dá para desfazer.',preview:`FCC-${id}`,action:'Apagar relatório',destructive:true}))return;
+      feedback.textContent='Apagando relatório…';
+      const result=await api(`/api/admin/reports/${encodeURIComponent(id)}`,{method:'DELETE'});
+      if(result.deleted!==true||result.id!==id)throw new Error('Não foi possível confirmar a exclusão.');
+      await load();
+      feedback.textContent=`Relatório FCC-${id} apagado.`;
+    }catch(e){if(!goToLogin(e))feedback.textContent=e.message;}
+    finally{button.disabled=false;}
   }
   async function load(append=false){
     if(append&&(!cursor||loading))return;

@@ -54,7 +54,7 @@ export async function submitProblemReport(env,body,fetcher){
 }
 export async function listReports(db,params=new URLSearchParams()){
   const limit=Math.min(params.has("limit")?queryInt(params.get("limit"),1):20,50),q=(params.get("q")??"").trim();assert(q.length<=120,400,"Busca muito longa.");
-  const filters=[],args=[];
+  const filters=['deleted_at IS NULL'],args=[];
   if(q){const p=`%${q.replace(/[\\%_]/g,c=>"\\"+c)}%`;const cols=["device_id","manufacturer","model","app_version","message","error_logs"];filters.push(`(${cols.map(c=>`${c} LIKE ? ESCAPE '\\'`).join(" OR ")})`);args.push(...cols.map(()=>p));}
   const where=f=>f.length?`WHERE ${f.join(" AND ")}`:"";
   const pageFilters=[...filters],pageArgs=[...args];
@@ -63,10 +63,25 @@ export async function listReports(db,params=new URLSearchParams()){
   const rows=result.results??[],page=rows.slice(0,limit),last=page.at(-1);
   return {reports:page.map(metadata),totalCount:count.results?.[0]?.total??0,nextBefore:rows.length>limit&&last?`${last.received_at}:${last.id}`:null};
 }
-export async function getReport(db,id){const row=await db.prepare(`SELECT ${META},app_hash FROM problem_reports WHERE id=?`).bind(int(id,1)).first();assert(row,404,"Relatório não encontrado.");return {...metadata(row),appHash:row.app_hash};}
+export async function getReport(db,id){const row=await db.prepare(`SELECT ${META},app_hash FROM problem_reports WHERE id=? AND deleted_at IS NULL`).bind(int(id,1)).first();assert(row,404,"Relatório não encontrado.");return {...metadata(row),appHash:row.app_hash};}
 export async function downloadReportLogs(db,id,type){
   assert(type==="errors"||type==="screen",400,"Tipo de log inválido.");const column=type==="errors"?"error_logs":"screen_logs";
-  const row=await db.prepare(`SELECT id,${column} AS content FROM problem_reports WHERE id=?`).bind(int(id,1)).first();assert(row,404,"Relatório não encontrado.");
+  const row=await db.prepare(`SELECT id,${column} AS content FROM problem_reports WHERE id=? AND deleted_at IS NULL`).bind(int(id,1)).first();assert(row,404,"Relatório não encontrado.");
   const content=row.content;let json=false;try{const parsed=JSON.parse(content);json=parsed!==null&&typeof parsed==="object";}catch{}
   return {filename:`relatorio-${row.id}-${type==="errors"?"erros":"tela"}.${json?"json":"txt"}`,content,contentType:json?"application/json; charset=utf-8":"text/plain; charset=utf-8"};
+}
+
+// Retain the receipt and quota fields so a retry cannot recreate a deleted report.
+export async function deleteReport(db,id){
+  const reportId=int(id,1);
+  const row=await db.prepare(`UPDATE problem_reports SET deleted_at=unixepoch(),
+    manufacturer='',model='',android_version='',android_sdk=0,app_version='',app_code=0,app_hash='',
+    message='',message_graphemes=0,error_summary='',error_logs='',error_lines=0,error_chars=0,
+    screen_logs='',screen_lines=0,screen_chars=0
+    WHERE id=? AND deleted_at IS NULL RETURNING id`).bind(reportId).first();
+  if(!row){
+    const existing=await db.prepare("SELECT id FROM problem_reports WHERE id=? AND deleted_at IS NOT NULL").bind(reportId).first();
+    assert(existing,404,"Relatório não encontrado.");
+  }
+  return {deleted:true,id:reportId};
 }
