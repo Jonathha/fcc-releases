@@ -946,7 +946,7 @@ async function refreshAfterRemoval({code,hash}){
 }
 
 function deleteObButton(ob){
-  return action('Apagar OB',async()=>{
+  return action(ob.deletingCloud?'Retomar exclusão':'Apagar OB',async()=>{
     if(!await confirmPublish({
       title:'Apagar esta OB?',
       message:'A OB sai de todas as abas e não poderá ser publicada novamente. Todas as revisões e os arquivos da Nuvem desta OB serão apagados. O APK e as ofertas existentes serão preservados.',
@@ -1011,7 +1011,7 @@ async function loadObs(silent=false){
         el('p',ob.built?'Compilado em '+formatTime(ob.built*1000):'Data de compilação indisponível'));
       const foot=el('div','','section-heading compact');
       const controls=el('div','','row-actions');
-      controls.append(action('Nuvem',()=>cloudPanel(ob)));
+      if(!ob.deletingCloud)controls.append(action('Nuvem',()=>cloudPanel(ob)));
       if(ob.state==='pending'){
         const release=action('Liberar OB',()=>releaseOb(ob),false,'release');
         release.className='button primary';
@@ -1153,10 +1153,11 @@ async function loadCloudList(){
       const state=ob.deletingCloud?'Exclusão pendente':!ob.compatible?'Sem carregador':ob.liveCloud?'Revisão '+ob.liveCloud:'Base instalada';
       head.append(title,el('span',state,'badge '+(ob.liveCloud && !ob.deletingCloud?'good':'neutral')));
       const foot=el('div','','section-heading compact');
-      const note=ob.deletingCloud?'Retome a exclusão em OB das Versões.':!ob.compatible?'Esta versão aceita apenas atualização por APK.':
+      const note=ob.deletingCloud?'A limpeza dos arquivos ainda não terminou.':!ob.compatible?'Esta versão aceita apenas atualização por APK.':
         ({building:'Compilando atualização…',ready:'Revisão pronta para publicar',failed:'Falha na última compilação'}[ob.latestCloud]||'Versão '+ob.name);
       foot.append(el('p',note,'muted'));
-      if(ob.compatible && !ob.deletingCloud)foot.append(action('Gerenciar Nuvem',()=>cloudPanel(ob)));
+      if(ob.deletingCloud)foot.append(deleteObButton(ob));
+      else if(ob.compatible)foot.append(action('Gerenciar Nuvem',()=>cloudPanel(ob)));
       card.append(head,foot);
       return card;
     }));
@@ -1173,7 +1174,17 @@ async function cloudPanel(ob){
   const labels={building:'Compilando',ready:'Pronta para publicar',live:'Em uso',previous:'Anterior',failed:'Falhou',discarded:'Limpeza pendente'};
   async function load(){
     body.replaceChildren(el('p','Consultando revisões…','muted'));
-    const {compatible,revisions}=await call('list');
+    let result;
+    try {
+      result=await call('list');
+    }catch(error){
+      if(!inspector.open || !body.isConnected || goToLogin(error))return;
+      body.replaceChildren(el('p',error.message,'muted'),action('Tentar novamente',load));
+      return;
+    }
+    if(!inspector.open || !body.isConnected)return;
+    const {compatible,revisions}=result;
+    $('#inspect-message').textContent='';
     body.replaceChildren(el('p','ANDROID · '+ob.code,'eyebrow'));
     if(!compatible){
       body.append(el('p','Esta versão foi criada antes da Nuvem. Gere uma nova OB para instalar a base compatível.'));

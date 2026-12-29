@@ -20,7 +20,7 @@ export async function manageCloud(env,body,send){
   assert(ob,404,"OB removida ou indisponível.");
   ob.contract=JSON.parse(ob.contract);
   if(body.action==="list"){
-    const {results}=await db.prepare("SELECT rev,status,created,manifest FROM cloud_jobs WHERE code=? AND hash=? ORDER BY rev DESC LIMIT 20").bind(code,hash).all();
+    const {results}=await db.prepare("SELECT rev,status,created,manifest FROM cloud_jobs WHERE code=? AND hash=? ORDER BY status='live' DESC,rev DESC LIMIT 20").bind(code,hash).all();
     return {compatible:!!ob.contract, revisions:results.map(r=>({...r,manifest:JSON.parse(r.manifest)}))};
   }
   assert(ob.contract,409,"Esta OB é anterior ao carregador Nuvem.");
@@ -109,9 +109,24 @@ export async function clientCloud(req,env,url,sign){
   const name=url.searchParams.get("module");
   if(name){
     assert(m && modules.includes(name) && m.rev===Number(url.searchParams.get("rev")),404,"Revisão indisponível.");
-    const obj=await env.APK_STORE.get(key(m,name));
+    const size=m.files[name][1];
+    const range=req.headers.get("Range");
+    const match=/^bytes=(\d+)-(\d*)$/.exec(range);
+    const start=Number(match?.[1]||0),end=Number(match?.[2]||size-1);
+    if(range!==null && (!match || start>end || end>=size)){
+      return new Response(null,{status:416,headers:{"Content-Range":"bytes */"+size,"Cache-Control":"no-store"}});
+    }
+    const length=end-start+1;
+    const obj=await env.APK_STORE.get(key(m,name),match?{range:{offset:start,length}}:{});
     assert(obj,404,"Arquivo ausente.");
-    return new Response(obj.body,{headers:{"Cache-Control":"private, no-store","Content-Type":"application/octet-stream","Content-Length":String(obj.size)}});
+    if(obj.size!==size || (match && (obj.range?.offset!==start || obj.range?.length!==length))){
+      await obj.body.cancel();
+      throw new HttpError(502,"O armazenamento retornou um trecho diferente do solicitado.");
+    }
+    return new Response(obj.body,{status:match?206:200,headers:{
+      "Cache-Control":"private, no-store","Content-Type":"application/octet-stream","Content-Length":String(length),
+      "Accept-Ranges":"bytes",...(match?{"Content-Range":"bytes "+start+"-"+end+"/"+size}:{})
+    }});
   }
   const nonce=url.searchParams.get("nonce");
   assert(/^[a-f0-9]{32}$/.test(nonce||""),400,"Consulta inválida.");
@@ -125,12 +140,17 @@ export async function clearCloud(env,body){
   if(!row)return;
   const bucket=env.APK_STORE;
   for(let page=0;page<50;page++){
-    const list=await bucket.list({prefix:prefix(code,hash),limit:500});
+    const list=await bucket.list({prefix:prefix(code,hash),limit:500}).catch(()=>null);
+    assert(list,503,"Não foi possível verificar os arquivos da Nuvem. Tente apagar a OB novamente.");
     if(!list.objects.length && !list.truncated){
       await db.prepare("DELETE FROM cloud_jobs WHERE code=? AND hash=?").bind(code,hash).all();
       return;
     }
-    await bucket.delete(list.objects.map(o=>o.key));
+    try {
+      await bucket.delete(list.objects.map(o=>o.key));
+    } catch {
+      throw new HttpError(503,"Limpeza Nuvem interrompida. Tente apagar a OB novamente.");
+    }
   }
   throw new HttpError(503,"Limpeza Nuvem pendente. Tente apagar a OB novamente.");
 }
