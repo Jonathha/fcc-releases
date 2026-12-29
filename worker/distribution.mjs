@@ -1,3 +1,4 @@
+import {cloudSchema} from "./cloud.mjs";
 import {apkSource,inspectLink} from "./apk-source.mjs";
 import {sign} from "node:crypto";
 import {assert, int, string, enc, base64url, HttpError, apkInput, safeHash} from "./policy.mjs";
@@ -14,6 +15,7 @@ export async function setup(db) {
       "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, code INTEGER NOT NULL, hash TEXT NOT NULL, public_key TEXT NOT NULL, seen INTEGER NOT NULL, signed INTEGER NOT NULL, expires INTEGER NOT NULL)",
       "CREATE INDEX IF NOT EXISTS device_seen ON devices(seen DESC,id)",
       "CREATE TABLE IF NOT EXISTS jobs (code INTEGER PRIMARY KEY, name TEXT NOT NULL, run TEXT, created INTEGER NOT NULL)",
+      ...cloudSchema,
       ...schema
     ];
     initialized.set(db, db.batch(sql.map(s => db.prepare(s))).catch(e => {initialized.delete(db); throw e;}));
@@ -317,7 +319,7 @@ export async function registerArtifact(env,apk,raw,url=null,fetcher=fetch){
   statements.push(db.prepare(`INSERT INTO ob_policy(code,hash,name,metadata) VALUES(?,?,?,?)
     ON CONFLICT(code,hash) DO UPDATE SET name=excluded.name,metadata=excluded.metadata
     WHERE ob_policy.state='pending' AND ob_policy.metadata='{}'`)
-    .bind(code,apk.sha256,job?.ob??apk.versionName,JSON.stringify({method,date:raw.builtAt??Math.floor(Date.now()/1000),location:url||"releases/"+apk.sha256+"/"})),
+    .bind(code,apk.sha256,job?.ob??apk.versionName,JSON.stringify({method,contract:raw.cloudContract?{id:safeHash(raw.cloudContract),name:apk.versionName}:undefined,date:raw.builtAt??Math.floor(Date.now()/1000),location:url||"releases/"+apk.sha256+"/"})),
     db.prepare("UPDATE build_events SET status='ready',detail=NULL,updated=unixepoch()*1000 WHERE code=?").bind(code));
   await db.batch(statements);
   return {registered:true};
@@ -329,4 +331,12 @@ export async function attachLink(env,body,origin,fetcher){
   const {apk,raw}=JSON.parse(row.detail);
   assert(apk.signer===env.APK_CERT_SHA256,409,"Certificado não autorizado.");
   return registerArtifact(env,apk,raw,apkSource(body.url,origin),fetcher);
+}
+
+export async function dispatchCloud(env,fetcher,inputs){
+  const token=await access(env,fetcher);
+  const result=await fetcher(repo+"/actions/workflows/git-runtime.yml/dispatches",{
+    method:"POST",headers:headers(token),redirect:"error",body:JSON.stringify({ref:"main",inputs})
+  });
+  assert(result.ok,502,"O GitHub recusou a compilação Nuvem ("+result.status+").");
 }

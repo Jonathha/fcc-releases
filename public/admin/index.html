@@ -8,7 +8,7 @@
 <title>Painel · FCC Releases</title>
 <link rel="stylesheet" href="/styles.css">
 <link rel="stylesheet" href="/console.css?v=9">
-<script type="module" src="/admin.js?v=console15"></script>
+<script type="module" src="/admin.js?v=console16"></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -23,6 +23,7 @@
      <a href="#visao-geral" data-page="visao-geral"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Visão geral</a>
      <a href="#compilacoes" data-page="compilacoes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"/></svg>Compilações</a>
      <a href="#atualizacoes" data-page="atualizacoes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3 M6 9l6-6 6 6 M3 14v6h18v-6"/></svg>Distribuição</a>
+     <a href="#nuvem" data-page="nuvem"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18a5 5 0 0 1-.7-9.95A7 7 0 0 1 18 9a4.5 4.5 0 0 1 0 9H6Z M12 20V10m-4 4 4-4 4 4"/></svg>Nuvem</a>
      <a href="#obs" data-page="obs"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"/></svg>OB das Versões</a>
      <span class="side-label">Monitoramento</span>
      <a href="#metricas" data-page="metricas"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18h18 M8 16v-4 M13 16V5 M18 16V9"/></svg>Métricas</a>
@@ -75,6 +76,12 @@
        <p id="build-status" class="hint" role="status"></p>
      </section>
      <section class="card stack"><h2>Fila e arquivos</h2><div id="builds"></div></section>
+   </section>
+   <section class="panel" id="nuvem" hidden>
+     <div class="section-heading"><div><p class="eyebrow">Atualizações por OB</p><h1 tabindex="-1">Nuvem</h1><p class="lede">Escolha uma base para atualizar o aplicativo, os recursos e as bibliotecas sem reinstalar o APK.</p></div>
+       <button class="button secondary" id="reload-cloud">Atualizar</button>
+     </div>
+     <div id="cloud-list" class="stack" aria-live="polite"></div>
    </section>
    <section class="panel" id="obs" hidden>
      <div class="section-heading"><div><p class="eyebrow">Acesso ao serviço</p><h1 tabindex="-1">OB das Versões</h1><p class="lede">Libere instalações verificadas aqui. Para oferecer uma atualização, use Distribuição.</p></div><button class="button secondary" id="reload-obs"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v5h-5M4 20v-5h5M4 9a8.5 8.5 0 0 1 14-3l2 3M20 15a8.5 8.5 0 0 1-14 3l-2-3"/></svg>Atualizar</button></div>

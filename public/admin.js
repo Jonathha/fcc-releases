@@ -865,6 +865,7 @@ const reports=initReports({api,el,goToLogin,confirmPublish});
 function refresh(initial = false) {
   if (!state.authorized || document.hidden) return;
   if (!inspector.open && (!$('#dispositivos').hidden || !$('#visao-geral').hidden)) presence();
+  if(!$('#nuvem').hidden && !inspector.open && !dialog.open) loadCloudList();
   if(!$('#obs').hidden && !dialog.open && !inspector.open && (initial || !$('#ob-list details[open]'))) loadObs(!initial);
   if(initial && !$('#relatorios').hidden && !$('#report-logs-dialog').open) reports.load();
   if(initial && !$('#metricas').hidden) loadMetrics();
@@ -938,6 +939,7 @@ async function refreshAfterRemoval({code,hash}){
   $('#numbers').replaceChildren();
   ++metricSeq;
   const tasks=[loadReleases(),presence(),loadObs()];
+  if(!$('#nuvem').hidden) tasks.push(loadCloudList());
   if(!$('#compilacoes').hidden || !$('#nova').hidden) tasks.push(loadBuilds());
   if(!$('#metricas').hidden) tasks.push(loadMetrics());
   await Promise.all(tasks);
@@ -947,7 +949,7 @@ function deleteObButton(ob){
   return action('Apagar OB',async()=>{
     if(!await confirmPublish({
       title:'Apagar esta OB?',
-      message:'A OB sai de todas as abas e não poderá ser publicada novamente. O APK, as instalações e as ofertas existentes serão preservados.',
+      message:'A OB sai de todas as abas e não poderá ser publicada novamente. Todas as revisões e os arquivos da Nuvem desta OB serão apagados. O APK e as ofertas existentes serão preservados.',
       preview:ob.ob+' · código '+ob.code,
       action:'Apagar OB',destructive:true
     }))return;
@@ -955,7 +957,7 @@ function deleteObButton(ob){
     if(!result.deleted)throw new Error('Exclusão da OB não confirmada.');
     obChanges?.postMessage({code:ob.code,hash:ob.hash});
     await refreshAfterRemoval(ob);
-    feedback('OB removida de todas as abas. O APK foi preservado.');
+    feedback('OB e Nuvem removidas. O APK foi preservado.');
   },true);
 }
 
@@ -1009,6 +1011,7 @@ async function loadObs(silent=false){
         el('p',ob.built?'Compilado em '+formatTime(ob.built*1000):'Data de compilação indisponível'));
       const foot=el('div','','section-heading compact');
       const controls=el('div','','row-actions');
+      controls.append(action('Nuvem',()=>cloudPanel(ob)));
       if(ob.state==='pending'){
         const release=action('Liberar OB',()=>releaseOb(ob),false,'release');
         release.className='button primary';
@@ -1136,3 +1139,75 @@ async function loadMetrics(){
 }
 $('#period').onchange=loadMetrics;
 start();
+
+let cloudRequest=0;
+async function loadCloudList(){
+  const seq=++cloudRequest,list=$('#cloud-list');
+  try{
+    const rows=await api('/api/admin/obs');
+    if(seq!==cloudRequest)return;
+    list.replaceChildren(...rows.map(ob=>{
+      const card=el('article','','card stack ob-entry'),head=el('div','','section-heading compact');
+      const title=el('div');
+      title.append(el('p','ANDROID · '+ob.code,'eyebrow'),el('h2',ob.ob));
+      const state=ob.deletingCloud?'Exclusão pendente':!ob.compatible?'Sem carregador':ob.liveCloud?'Revisão '+ob.liveCloud:'Base instalada';
+      head.append(title,el('span',state,'badge '+(ob.liveCloud && !ob.deletingCloud?'good':'neutral')));
+      const foot=el('div','','section-heading compact');
+      const note=ob.deletingCloud?'Retome a exclusão em OB das Versões.':!ob.compatible?'Esta versão aceita apenas atualização por APK.':
+        ({building:'Compilando atualização…',ready:'Revisão pronta para publicar',failed:'Falha na última compilação'}[ob.latestCloud]||'Versão '+ob.name);
+      foot.append(el('p',note,'muted'));
+      if(ob.compatible && !ob.deletingCloud)foot.append(action('Gerenciar Nuvem',()=>cloudPanel(ob)));
+      card.append(head,foot);
+      return card;
+    }));
+    if(!rows.length)list.textContent='Nenhuma OB disponível.';
+  }catch(e){if(seq===cloudRequest && !goToLogin(e))list.textContent=e.message;}
+}
+$('#reload-cloud').onclick=loadCloudList;
+
+async function cloudPanel(ob){
+  const call=(action,rev)=>api('/api/admin/cloud',jsonPost({code:ob.code,hash:ob.hash,action,rev}));
+  const body=el('div','','stack');
+  inspect('Nuvem · '+ob.ob,body);
+  inspector.dataset.obHash=ob.hash;
+  const labels={building:'Compilando',ready:'Pronta para publicar',live:'Em uso',previous:'Anterior',failed:'Falhou',discarded:'Limpeza pendente'};
+  async function load(){
+    body.replaceChildren(el('p','Consultando revisões…','muted'));
+    const {compatible,revisions}=await call('list');
+    body.replaceChildren(el('p','ANDROID · '+ob.code,'eyebrow'));
+    if(!compatible){
+      body.append(el('p','Esta versão foi criada antes da Nuvem. Gere uma nova OB para instalar a base compatível.'));
+      return;
+    }
+    const pending=revisions.some(r=>['building','ready'].includes(r.status));
+    const change=async(kind,rev)=>{
+      await call(kind,rev);
+      if(!$('#nuvem').hidden)loadCloudList();
+      await load();
+    };
+    const buttons=el('div','','row-actions');
+    if(!pending)buttons.append(action('Compilar atualização',()=>change('build')));
+    buttons.append(action('Atualizar estado',load));
+    body.append(el('p','As revisões desta OB são independentes. A compilação só chega aos aparelhos depois da publicação.','muted'),buttons);
+    if(!revisions.length)body.append(el('p','Ainda não há revisões. O aplicativo usa a versão instalada.'));
+    for(const {rev,status,created,manifest} of revisions){
+      const card=el('article','','card stack'),head=el('div','','section-heading compact');
+      head.append(el('strong','Revisão '+rev),el('span',labels[status],'badge '+(status==='live'?'good':'neutral')));
+      card.append(head,el('p',formatTime(created*1000)+(manifest?' · '+manifest.commit.slice(0,8):''),'muted'));
+      if(manifest){
+        const details=el('details');
+        details.append(el('summary','Módulos e bibliotecas'));
+        for(const [name,[,size]] of Object.entries(manifest.files)){
+          details.append(el('p',({code:'Aplicativo',assets:'Recursos'}[name]||name)+' · '+(size/1048576).toFixed(2)+' MB'));
+        }
+        card.append(details);
+      }
+      const controls=el('div','','row-actions');
+      if(status==='ready')controls.append(action('Publicar nesta OB',()=>change('publish',rev)));
+      if(['building','ready','failed','discarded'].includes(status))controls.append(action('Descartar',()=>change('discard',rev),true));
+      card.append(controls);
+      body.append(card);
+    }
+  }
+  await load();
+}

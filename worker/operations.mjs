@@ -62,6 +62,11 @@ export async function workflow(req,env){
   const key=await crypto.subtle.importKey("raw",enc.encode(env.WORKFLOW_SECRET),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
   assert(await crypto.subtle.verify("HMAC",key,Uint8Array.from(sig.slice(7).match(/../g),x=>parseInt(x,16)),bytes),401,"Evento inválido.");
   const body=JSON.parse(new TextDecoder().decode(bytes)), run=body.workflow_run;
+  const cloud=/^FCC cloud (\d+)$/.exec(run?.display_title)?.[1];
+  if(cloud && body.repository?.full_name==="Jonathha/free-claude-code" && run.head_branch==="main" &&
+      run.event==="workflow_dispatch" && run.path===".github/workflows/git-runtime.yml" && run.conclusion && run.conclusion!=="success"){
+    await env.DB.prepare("UPDATE cloud_jobs SET status='failed' WHERE rev=? AND status='building'").bind(Number(cloud)).all();
+  }
   const code=/^FCC release (\d+)$/.exec(run?.display_title)?.[1];
   if(code && body.repository?.full_name==="Jonathha/free-claude-code" && run.head_branch==="main" &&
       run.event==="workflow_dispatch" && run.path===".github/workflows/git-runtime.yml"){
@@ -103,7 +108,12 @@ const catalog=`WITH artifacts AS (
  WHERE NOT EXISTS(SELECT 1 FROM built_apks b WHERE b.version_code=i.code AND b.sha256=i.hash)
  AND NOT EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=i.code AND r.apk_sha256=i.hash)
 ), usage AS (SELECT code,hash,count(*) total,sum(live_seen>=?) active FROM device_presence GROUP BY code,hash)
-SELECT a.*,CASE WHEN d.finished IS NOT NULL THEN 'deleted' WHEN d.code IS NOT NULL THEN 'deleting'
+SELECT a.*,
+json_extract(o.metadata,'$.contract.id') IS NOT NULL compatible,
+json_extract(o.metadata,'$.cloudDeleting') deletingCloud,
+(SELECT rev FROM cloud_jobs j WHERE j.code=a.code AND j.hash=a.hash AND status='live') liveCloud,
+(SELECT status FROM cloud_jobs j WHERE j.code=a.code AND j.hash=a.hash ORDER BY rev DESC LIMIT 1) latestCloud,
+CASE WHEN d.finished IS NOT NULL THEN 'deleted' WHEN d.code IS NOT NULL THEN 'deleting'
  WHEN s.code IS NOT NULL OR EXISTS(SELECT 1 FROM releases r WHERE r.apk_version=a.code AND r.apk_sha256=a.hash
  AND r.removed_at IS NULL AND ${storedRelease("r")}) THEN 'stored' END storage,
 coalesce(o.name,a.name) ob,coalesce(o.state,'active') state,

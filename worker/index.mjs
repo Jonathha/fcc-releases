@@ -1,7 +1,8 @@
+import {clearCloud,clientCloud,manageCloud,uploadCloud} from "./cloud.mjs";
 import {operations,releaseOb,removeOb,workflow} from "./operations.mjs";
 import {privateTransfer,transfer} from "./transfers.mjs";
 import {siteUpdateStatus,requestSiteUpdate} from "./site-update.mjs";
-import {setup,dispatch,builds,removeR2,receivePart,registerArtifact,attachLink,stagedFile,changeRelease} from "./distribution.mjs";
+import {setup,dispatchCloud,dispatch,builds,removeR2,receivePart,registerArtifact,attachLink,stagedFile,changeRelease} from "./distribution.mjs";
 import {heartbeat,dashboard,sourceHash} from "./presence.mjs";
 import {admin} from "./auth.mjs";
 import {enforceLoginLimit,login,logout,passwordAdmin,passwordMode} from "./password.mjs";
@@ -85,11 +86,18 @@ export function makeHandler(fetcher=fetch) {
           if(localAuth)return json({ok:true,redirect:"/admin/login/"},200,{"Set-Cookie":await logout(req,env)});
           return json({ok:true,redirect:"/cdn-cgi/access/logout"});
         }
+        if(p==="/api/admin/cloud"){
+          if(m!=="POST")throw method();
+          sameOrigin(req);
+          return json(await manageCloud(env,await boundedBody(req,1000),inputs=>dispatchCloud(env,fetcher,inputs)));
+        }
         const op=/^\/api\/admin\/(obs|ban|metrics|logs|link)$/.exec(p)?.[1];
         if(op){
           if(m==="DELETE" && op==="obs"){
             sameOrigin(req);
-            return json(await removeOb(env.DB,await boundedBody(req,500)));
+            const body=await boundedBody(req,500);
+            await clearCloud(env,body);
+            return json(await removeOb(env.DB,body));
           }
           if(m==="POST" && ["obs","ban","link"].includes(op)){
             sameOrigin(req);
@@ -198,6 +206,16 @@ export function makeHandler(fetcher=fetch) {
         await enforcePublicLimit(req,env);
         const result=await submitProblemReport(env,await boundedBody(req,MAX_REPORT_BYTES),fetcher);
         return json(result,result.duplicate?200:201);
+      }
+      if(p==="/api/v1/cloud" && m==="GET"){
+        await enforcePublicLimit(req,env);
+        return await clientCloud(req,env,u,sign);
+      }
+      const cloud=/^\/api\/internal\/apk\/cloud\/([a-z0-9_-]+)$/.exec(p);
+      if(cloud){
+        if(m!==(cloud[1]==="finish"?"POST":"PUT"))throw method();
+        await enforcePublicLimit(req,env);
+        return json(await uploadCloud(req,env,cloud[1]==="finish"?null:cloud[1]));
       }
       const part=/^\/api\/internal\/apk\/part\/([0-7])$/.exec(p);
       if(part && m==="PUT"){
